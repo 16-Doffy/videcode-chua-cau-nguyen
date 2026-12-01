@@ -3,6 +3,7 @@ import {
   tick, saveState, loadState, clearSave,
   paintRoomRect, clearRoomCell, placeFurniture, removeFurniture,
   hireStaff, trainStaff, boostStaff, fireStaff,
+  commandStaffGoTo, commandStaffCoffee, commandStaffPresent, commandStaffServer, commandStaffChat,
   acceptContract, cancelContract, pushToast,
 } from './sim.js';
 import { buildShowcaseOffice, buildStartupOffice } from './showcase.js';
@@ -70,6 +71,13 @@ const world = new OfficeWorld(worldContainer, popupLayer, {
       ui.setInspected({ kind: 'furniture', id: hit.id });
     }
   },
+  onCommandGoTo(staffId, x, z) {
+    const res = commandStaffGoTo(state, staffId, x, z);
+    if (!res.ok && res.reason) pushToast(state, res.reason, 'warn');
+    world.setTool({ mode: 'select' });
+    ui.syncToolBanner(world.tool);
+    saveState(state);
+  },
 });
 
 ui = new OfficeUI({
@@ -80,7 +88,7 @@ ui = new OfficeUI({
   onTool(tool) {
     world.setTool(tool);
     ui.syncToolBanner(world.tool);
-    if (tool.mode !== 'select') {
+    if (tool.mode !== 'select' && tool.mode !== 'goto') {
       world.setSelection({});
       ui.setInspected(null);
     }
@@ -89,11 +97,35 @@ ui = new OfficeUI({
     world.rotateTool();
     ui.syncToolBanner(world.tool);
   },
+  onToggleCityView() {
+    return world.toggleCityView();
+  },
   onRotateCam(dir) {
     world.rotateCameraStep(dir);
   },
   onResetCam() {
     world.resetCamera(true);
+  },
+  onStartGoTo(staffId) {
+    const st = state.staff.find((x) => x.id === staffId);
+    world.setTool({ mode: 'goto', staffId });
+    ui.syncToolBanner(world.tool, `Nhấp vào ô sàn để dẫn ${st ? st.name : 'Chibi'} đi tới`);
+  },
+  onCmdCoffee(staffId) {
+    const res = commandStaffCoffee(state, staffId);
+    if (!res.ok && res.reason) pushToast(state, res.reason, 'warn');
+  },
+  onCmdPresent(staffId) {
+    const res = commandStaffPresent(state, staffId);
+    if (!res.ok && res.reason) pushToast(state, res.reason, 'warn');
+  },
+  onCmdServer(staffId) {
+    const res = commandStaffServer(state, staffId);
+    if (!res.ok && res.reason) pushToast(state, res.reason, 'warn');
+  },
+  onCmdChat(staffId) {
+    const res = commandStaffChat(state, staffId);
+    if (!res.ok && res.reason) pushToast(state, res.reason, 'warn');
   },
   onToggleCutaway(on) {
     world.cutawayMode = on;
@@ -194,6 +226,11 @@ window.addEventListener('keydown', (e) => {
   else if (k === '3') { state.speed = 4; ui.update(state); }
   else if (k === 'q') { world.rotateCameraStep(-1); }
   else if (k === 'e') { world.rotateCameraStep(1); }
+  else if (k === 'm') {
+    const isCity = world.toggleCityView();
+    const btn = document.getElementById('cam-city');
+    if (btn) btn.setAttribute('aria-pressed', String(!!isCity));
+  }
 });
 
 // Boot & main loop

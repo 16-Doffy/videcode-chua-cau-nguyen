@@ -76,13 +76,15 @@ export function buildShowcaseOffice({ admin = false } = {}) {
   placeFurniture(s, 'office_fridge', 8, 12, 0, { free: true });
   placeFurniture(s, 'small_plant', 9, 13, 0, { free: true });
 
-  // 8. Starter team (5 lively staff already working at their desks!)
+  // 8. Starter team (6 expressive Chibi staff with staggered autonomous interactions!)
   hireStaff(s, 'ceo', { free: true, name: 'Minh Khôi', level: 2, snapToDesk: true });
   hireStaff(s, 'dev', { free: true, name: 'Hoàng Nam', level: 1, snapToDesk: true });
   hireStaff(s, 'dev', { free: true, name: 'Thảo Vy', level: 1, snapToDesk: true });
   hireStaff(s, 'designer', { free: true, name: 'Gia Hân', level: 1, snapToDesk: true });
   hireStaff(s, 'sales', { free: true, name: 'Quốc Bảo', level: 1, snapToDesk: true });
   hireStaff(s, 'reception', { free: true, name: 'Khánh Linh', level: 1, snapToDesk: true });
+  // Stagger first autonomous movements so the office feels alive right away!
+  s.staff.forEach((st, i) => { st.autoActionTimer = 5 + i * 3.8; });
 
   // 9. Contracts: activate a mid-sized starter project at ~18% so live progress bars animate steadily
   refreshAvailableContracts(s);

@@ -1,7 +1,7 @@
 // Third's Office — CC0 GLB asset loader, normalizer & custom PBR hero props.
 import * as THREE from '../vendor/three.module.min.js';
 import { GLTFLoader } from '../zoo/vendor/GLTFLoader.js';
-import * as SkeletonUtils from '../zoo/vendor/SkeletonUtils.js';
+import { preloadVungTauAssets } from './vungtau.js';
 
 const FURNITURE_GLBS = [
   'desk', 'deskCorner', 'chairDesk', 'chairModernCushion', 'chairCushion',
@@ -12,13 +12,7 @@ const FURNITURE_GLBS = [
   'kitchenCoffeeMachine', 'kitchenFridge', 'lampRoundFloor', 'trashcan', 'rugRectangle',
 ];
 
-const CHARACTER_GLBS = [
-  'character-male-a', 'character-male-b', 'character-male-c', 'character-male-d',
-  'character-female-a', 'character-female-b', 'character-female-c', 'character-female-d',
-];
-
 const furnBank = new Map();
-const charBank = new Map();
 const texCache = new Map();
 const sharedMat = {};
 
@@ -262,24 +256,21 @@ function normalizeFurnitureScene(scene, scaleFactor = 1.92) {
 
 export async function preloadAllModels(onProgress) {
   const loader = new GLTFLoader();
-  const total = FURNITURE_GLBS.length + CHARACTER_GLBS.length;
+  const CITY_COUNT = 29;
+  const total = FURNITURE_GLBS.length + CITY_COUNT;
   let loaded = 0;
+
+  const bump = () => {
+    loaded++;
+    if (onProgress) onProgress(loaded, total);
+  };
 
   const loadOne = (url) => new Promise((resolve) => {
     loader.load(
       url,
-      (gltf) => {
-        loaded++;
-        if (onProgress) onProgress(loaded, total);
-        resolve(gltf);
-      },
+      (gltf) => { bump(); resolve(gltf); },
       undefined,
-      (err) => {
-        console.warn('GLB load failed:', url, err);
-        loaded++;
-        if (onProgress) onProgress(loaded, total);
-        resolve(null);
-      },
+      (err) => { console.warn('GLB load failed:', url, err); bump(); resolve(null); },
     );
   });
 
@@ -288,22 +279,7 @@ export async function preloadAllModels(onProgress) {
       const gltf = await loadOne(`./models/furniture/${name}.glb`);
       if (gltf) furnBank.set(name, normalizeFurnitureScene(gltf.scene));
     }),
-    ...CHARACTER_GLBS.map(async (name) => {
-      const gltf = await loadOne(`./models/characters/${name}.glb`);
-      if (gltf) {
-        gltf.scene.traverse((obj) => {
-          if (obj.isMesh) {
-            obj.castShadow = true;
-            obj.receiveShadow = true;
-            if (obj.material) {
-              obj.material.roughness = 0.72;
-              obj.material.metalness = 0.05;
-            }
-          }
-        });
-        charBank.set(name, { scene: gltf.scene, animations: gltf.animations || [] });
-      }
-    }),
+    preloadVungTauAssets(bump),
   ]);
 }
 
@@ -715,68 +691,3 @@ export function createFurnitureMesh(type) {
   return g;
 }
 
-// --- Animated 3D Staff Character Instance ---
-
-export function createCharacterInstance(modelName, roleColor = '#3b82f6') {
-  const entry = charBank.get(modelName) || charBank.values().next().value;
-  const wrapper = new THREE.Group();
-
-  // Role indicator ring softly resting at feet
-  const ring = new THREE.Mesh(
-    new THREE.RingGeometry(0.26, 0.34, 24),
-    new THREE.MeshBasicMaterial({ color: roleColor, transparent: true, opacity: 0.55, side: THREE.DoubleSide }),
-  );
-  ring.rotation.x = -Math.PI / 2;
-  ring.position.y = 0.025;
-  wrapper.add(ring);
-
-  if (!entry) {
-    // Graceful fallback stylized pawn if GLB failed
-    const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.2, 0.55, 6, 12), new THREE.MeshStandardMaterial({ color: roleColor }));
-    body.position.y = 0.55;
-    body.castShadow = true;
-    wrapper.add(body);
-    return {
-      group: wrapper,
-      ring,
-      play: () => {},
-      update: () => {},
-    };
-  }
-
-  const clone = SkeletonUtils.clone(entry.scene);
-  clone.scale.setScalar(1.32); // ~1.28m mini-figure matching diorama desks
-  wrapper.add(clone);
-
-  const mixer = new THREE.AnimationMixer(clone);
-  const clips = new Map();
-  for (const clip of entry.animations) {
-    clips.set(clip.name, mixer.clipAction(clip));
-  }
-
-  let currentName = null;
-  let currentAction = null;
-
-  function play(name, timeScale = 1.0) {
-    const targetName = clips.has(name) ? name : (clips.has('idle') ? 'idle' : null);
-    if (!targetName) return;
-    const nextAction = clips.get(targetName);
-    nextAction.timeScale = timeScale;
-    if (currentName === targetName) return;
-    nextAction.reset().fadeIn(0.22).play();
-    if (currentAction) currentAction.fadeOut(0.22);
-    currentName = targetName;
-    currentAction = nextAction;
-  }
-
-  play('idle', 1.0);
-
-  return {
-    group: wrapper,
-    ring,
-    play,
-    update(dt) {
-      mixer.update(dt);
-    },
-  };
-}
