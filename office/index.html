@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'none'; frame-src 'none'; worker-src 'none'">
+<meta name="theme-color" content="#ebe4da">
+<meta name="description" content="Third’s Office — Game xây dựng và quản lý trụ sở văn phòng 3D Isometric: mở rộng phòng vách kính, đặt nội thất 3D, tuyển đội ngũ có animation, ký hợp đồng và vươn lên Kỳ Lân Công Nghệ.">
+<title>Third’s Office — Xây dựng &amp; Quản lý Văn phòng 3D</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="../fonts/fonts.css">
+<link rel="stylesheet" href="./office.css">
+</head>
+<body>
+<div id="world" aria-label="Mô hình văn phòng 3D isometric, kéo để xoay, cuộn để phóng to"></div>
+<div id="popups" class="popups" aria-hidden="true"></div>
+
+<!-- Top Floating Studio HUD -->
+<header class="hud">
+  <div class="hud-left">
+    <a class="back" href="../" aria-label="Về thư viện trò chơi">
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+      <span>Thư viện</span>
+    </a>
+    <div class="brand">
+      <span class="brand-name" id="company-name">Third’s Office</span>
+      <span class="tier-pill" id="company-tier">Startup</span>
+      <span class="admin-tag" id="admin-tag" hidden>Sandbox · Miễn phí</span>
+    </div>
+  </div>
+
+  <div class="stats" role="status" aria-label="Chỉ số công ty">
+    <div class="stat stat-money" title="Ngân sách công ty hiện có">
+      <small>Ngân sách</small>
+      <b id="hud-money">$0</b>
+    </div>
+    <div class="stat" title="Doanh thu định kỳ hàng ngày (MRR) trừ chi phí vận hành">
+      <small>Dòng tiền / ngày</small>
+      <b id="hud-net">+$0</b>
+    </div>
+    <div class="stat" title="Điểm uy tín công ty quyết định hạng sao và hợp đồng lớn">
+      <small>Uy tín</small>
+      <b id="hud-rep">0</b>
+    </div>
+    <div class="stat" title="Số lượng nhân sự và tinh thần trung bình">
+      <small>Nhân sự</small>
+      <b id="hud-staff">0 · 100%</b>
+    </div>
+    <div class="stat" title="Xếp hạng công ty (tối đa 5 sao)">
+      <small>Xếp hạng</small>
+      <b id="hud-stars" class="stars" aria-label="1 trên 5 sao"></b>
+    </div>
+    <div class="stat" title="Ngày hiện tại">
+      <small>Ngày</small>
+      <b id="hud-day">Ngày 1</b>
+    </div>
+  </div>
+
+  <div class="speed" role="group" aria-label="Tốc độ thời gian">
+    <button type="button" data-speed="0" aria-pressed="false" title="Tạm dừng (Space)">
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
+    </button>
+    <button type="button" data-speed="1" aria-pressed="true" title="Tốc độ 1x">1×</button>
+    <button type="button" data-speed="2" aria-pressed="false" title="Tốc độ 2x">2×</button>
+    <button type="button" data-speed="4" aria-pressed="false" title="Tốc độ 4x">4×</button>
+  </div>
+</header>
+
+<!-- Live Active Projects Tracker -->
+<section id="project-tracker" class="project-tracker" aria-label="Dự án đang triển khai"></section>
+
+<!-- Active Tool Mode Banner -->
+<div id="mode-banner" class="mode-banner" hidden>
+  <span id="mode-text"></span>
+  <div class="mode-actions">
+    <button type="button" id="btn-rotate-tool" hidden title="Xoay nội thất 90° (Phím R)">
+      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg>
+      <span>Xoay (R)</span>
+    </button>
+    <button type="button" id="btn-cancel-tool">Xong (Esc)</button>
+  </div>
+</div>
+
+<!-- Camera & Lighting Floating Controls -->
+<aside class="cam-controls" aria-label="Điều khiển góc nhìn và ánh sáng">
+  <button type="button" id="cam-rot-l" title="Xoay góc nhìn sang trái (Q)" aria-label="Xoay trái">
+    <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+  </button>
+  <button type="button" id="cam-rot-r" title="Xoay góc nhìn sang phải (E)" aria-label="Xoay phải">
+    <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>
+  </button>
+  <button type="button" id="cam-reset" title="Về góc Isometric chuẩn" aria-label="Đặt lại góc máy">
+    <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg>
+  </button>
+  <span class="cam-sep" aria-hidden="true"></span>
+  <button type="button" id="toggle-cutaway" aria-pressed="true" title="Bật/tắt tường cắt cutaway">
+    <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 12h18M12 4v16"/></svg>
+  </button>
+  <button type="button" id="cycle-lighting" title="Đổi ánh sáng: Ban ngày / Hoàng hôn / Tăng ca tối">
+    <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+  </button>
+</aside>
+
+<!-- Bottom Management Dock -->
+<nav class="dock" aria-label="Công cụ xây dựng và quản lý">
+  <button type="button" data-action="select" class="active">
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4l7.07 17 2.51-7.39L21 11.07 4 4z"/></svg>
+    <span>Chọn</span>
+  </button>
+  <button type="button" data-drawer="rooms">
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
+    <span>Xây phòng</span>
+  </button>
+  <button type="button" data-drawer="furniture">
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11V7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v4"/><path d="M2 11h20v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-6z"/><path d="M6 19v2M18 19v2"/></svg>
+    <span>Nội thất 3D</span>
+  </button>
+  <button type="button" data-action="demolish">
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/></svg>
+    <span>Dỡ bỏ</span>
+  </button>
+  <span class="dock-sep" aria-hidden="true"></span>
+  <button type="button" data-drawer="staff">
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+    <span>Nhân sự</span>
+  </button>
+  <button type="button" data-drawer="contracts">
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8M8 17h5"/></svg>
+    <span>Hợp đồng</span>
+  </button>
+  <button type="button" data-drawer="finance">
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/></svg>
+    <span>Tài chính</span>
+  </button>
+  <button type="button" data-drawer="goals">
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+    <span>Mục tiêu</span>
+  </button>
+</nav>
+
+<!-- Contextual Drawer (Rooms / Furniture / Staff / Contracts / Finance / Goals) -->
+<aside id="drawer" class="drawer" hidden aria-live="polite"></aside>
+
+<!-- Selection Inspector Panel (Staff or Furniture details) -->
+<section id="inspector" class="inspector" hidden aria-live="polite"></section>
+
+<!-- Notifications -->
+<div id="toasts" class="toasts" aria-live="polite"></div>
+
+<!-- Quick Guide Modal -->
+<aside id="tips" class="tips" hidden>
+  <div class="tips-head">
+    <h2>Chào mừng đến Third’s Office</h2>
+    <p>Xây dựng &amp; điều hành trụ sở công nghệ 3D theo cách của riêng bạn.</p>
+  </div>
+  <ol>
+    <li><b>Xây phòng:</b> chọn loại phòng (CEO, Dev, Lễ tân, Họp, Sales, Pantry) rồi kéo chuột trên vùng lưới trắng để mở rộng mặt bằng. Vách kính khung gỗ và cửa tự động sinh ra.</li>
+    <li><b>Nội thất 3D:</b> chọn bàn 2 màn hình, tủ Server Rack, bảng trắng KPI, cabin gọi điện, máy pha cà phê… Bấm <b>R</b> để xoay 90° trước khi đặt.</li>
+    <li><b>Nhân sự &amp; Hợp đồng:</b> tuyển đội ngũ có animation 3D thật, nhận dự án để sản xuất điểm <b>Code / Design / Marketing</b> và thu doanh thu định kỳ (MRR).</li>
+    <li><b>Chạm vào nhân viên</b> để đào tạo lên cấp (Lv.1–5) hoặc thưởng nóng tăng tinh thần. Kéo để xoay, cuộn để phóng to.</li>
+  </ol>
+  <div class="tips-foot">
+    <button type="button" id="tips-close" class="btn-primary">Bắt đầu điều hành</button>
+  </div>
+</aside>
+
+<!-- Compact Footer Links -->
+<footer class="foot">
+  <button type="button" id="btn-showcase" class="foot-link">Trụ sở mẫu</button>
+  <button type="button" id="btn-startup" class="foot-link">Khởi nghiệp từ đầu</button>
+  <button type="button" id="btn-help" class="foot-link">Hướng dẫn</button>
+  <a class="foot-link" href="./credits.html" target="_blank" rel="noopener">Nguồn 3D CC0</a>
+  <a id="btn-sandbox" class="foot-link" href="./?admin">Chế độ Sandbox</a>
+</footer>
+
+<!-- Loading Screen -->
+<div id="loading" class="loading">
+  <div class="loading-card">
+    <div class="ring"></div>
+    <h2>Third’s Office</h2>
+    <p id="loading-text">Đang tải mô hình nội thất &amp; nhân vật 3D…</p>
+  </div>
+</div>
+
+<script type="module" src="./main.js"></script>
+</body>
+</html>
