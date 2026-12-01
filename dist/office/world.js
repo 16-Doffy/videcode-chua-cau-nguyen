@@ -5,7 +5,9 @@ import { GRID, ROOMS, FURNITURE, ROLES } from './data.js';
 import {
   tileIndex, inBounds, furnitureFootprint, canPlaceFurniture, previewRoomPaint, findFurnitureAt,
 } from './sim.js';
-import { preloadAllModels, createFurnitureMesh, createCharacterInstance } from './models3d.js';
+import { preloadAllModels, createFurnitureMesh } from './models3d.js';
+import { createChibiCharacter } from './chibi.js';
+import { VungTauCity } from './vungtau.js';
 
 const T = GRID.TILE;
 const HALF = (GRID.SIZE * T) / 2;
@@ -93,7 +95,7 @@ export class OfficeWorld {
       this.frustum / 2,
       -this.frustum / 2,
       0.1,
-      140,
+      280,
     );
     this.cameraAngleStep = 0; // 0..3 (4 isometric views)
     this.targetCenter = new THREE.Vector3(0, 0.4, 0);
@@ -111,15 +113,16 @@ export class OfficeWorld {
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.08;
-    this.controls.minZoom = 0.52;
+    this.controls.minZoom = 0.25;
     this.controls.maxZoom = 2.6;
     this.controls.minPolarAngle = 0.42;
     this.controls.maxPolarAngle = Math.PI / 2.22;
     this.controls.screenSpacePanning = true;
     this.resetCamera(false);
 
-    // Lighting rig
+    // Lighting rig & Vung Tau coastal city surround
     this.setupLights();
+    this.vungTau = new VungTauCity(this.scene);
 
     // World groups
     this.outerGridGroup = new THREE.Group();
@@ -170,6 +173,8 @@ export class OfficeWorld {
 
     this.furnMeshes = new Map();
     this.staffActors = new Map();
+    this.visitorActors = new Map();
+    this.bubbleEls = new Map();
     this.animatedLeds = [];
     this.activePopups = [];
     this.ghostMesh = null;
@@ -202,6 +207,7 @@ export class OfficeWorld {
 
   async init(onProgress) {
     await preloadAllModels(onProgress);
+    this.vungTau.build();
   }
 
   setupLights() {
@@ -209,18 +215,18 @@ export class OfficeWorld {
     this.scene.add(this.hemi);
 
     this.sun = new THREE.DirectionalLight('#fff5e4', 2.05);
-    this.sun.position.set(22, 34, 18);
+    this.sun.position.set(28, 42, 24);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
     this.sun.shadow.camera.near = 4;
-    this.sun.shadow.camera.far = 88;
-    const d = 22;
+    this.sun.shadow.camera.far = 140;
+    const d = 46;
     this.sun.shadow.camera.left = -d;
     this.sun.shadow.camera.right = d;
     this.sun.shadow.camera.top = d;
     this.sun.shadow.camera.bottom = -d;
-    this.sun.shadow.bias = -0.0005;
-    this.sun.shadow.normalBias = 0.02;
+    this.sun.shadow.bias = -0.0006;
+    this.sun.shadow.normalBias = 0.025;
     this.scene.add(this.sun);
 
     // Subtle cool fill from opposite side to prevent harsh black shadows
@@ -251,35 +257,36 @@ export class OfficeWorld {
 
   setLightingMode(mode) {
     document.body.dataset.theme = mode || 'day';
+    if (this.vungTau) this.vungTau.setLightingMode(mode || 'day');
     if (mode === 'sunset') {
-      this.scene.background.set('#e6cbb8');
+      this.scene.background.set('#e5c3ad');
       this.sun.color.set('#ffb877');
       this.sun.intensity = 2.0;
-      this.sun.position.set(26, 18, 20);
+      this.sun.position.set(32, 22, 26);
       this.hemi.color.set('#ffe4c4');
       this.hemi.groundColor.set('#7a5b4a');
       this.hemi.intensity = 0.95;
       this.fill.intensity = 0.45;
-      this.nightLights.forEach((l) => { l.intensity = 1.6; });
+      this.nightLights.forEach((l) => { l.intensity = 1.8; });
     } else if (mode === 'night') {
-      this.scene.background.set('#1a2233');
+      this.scene.background.set('#141c2c');
       this.sun.color.set('#7ca2dc');
       this.sun.intensity = 0.72;
-      this.sun.position.set(-18, 28, 16);
+      this.sun.position.set(-24, 34, 20);
       this.hemi.color.set('#4c648f');
       this.hemi.groundColor.set('#1e2433');
       this.hemi.intensity = 0.65;
       this.fill.intensity = 0.25;
-      this.nightLights.forEach((l) => { l.intensity = 4.2; });
+      this.nightLights.forEach((l) => { l.intensity = 4.5; });
     } else {
-      // Warm daylight diorama matching reference image
-      this.scene.background.set('#ece5db');
-      this.sun.color.set('#fff5e4');
-      this.sun.intensity = 2.05;
-      this.sun.position.set(22, 34, 18);
-      this.hemi.color.set('#fffbf3');
+      // Bright Vung Tau coastal sunny sky
+      this.scene.background.set('#dbe9ef');
+      this.sun.color.set('#fff6e5');
+      this.sun.intensity = 2.08;
+      this.sun.position.set(28, 42, 24);
+      this.hemi.color.set('#f5fbff');
       this.hemi.groundColor.set('#b89b7e');
-      this.hemi.intensity = 1.15;
+      this.hemi.intensity = 1.18;
       this.fill.intensity = 0.55;
       this.nightLights.forEach((l) => { l.intensity = 0; });
     }
@@ -287,10 +294,25 @@ export class OfficeWorld {
 
   resetCamera(animate = true) {
     this.cameraAngleStep = 0;
-    this.controls.target.set(-1.1, 0.35, -1.1);
-    this.applyIsoAngle(0, 0.90);
+    this.isCityOverview = false;
+    this.controls.target.set(-0.9, 0.35, -0.6);
+    this.applyIsoAngle(0, 0.84);
     if (this.lastState && this.cutawayMode) this.rebuildFloorsAndWalls(this.lastState);
     if (!animate) this.controls.update();
+  }
+
+  focusCityView() {
+    this.cameraAngleStep = 0;
+    this.isCityOverview = true;
+    this.controls.target.set(-2.5, 0.4, 5.2);
+    this.applyIsoAngle(0, 0.36);
+    if (this.lastState && this.cutawayMode) this.rebuildFloorsAndWalls(this.lastState);
+  }
+
+  toggleCityView() {
+    if (this.isCityOverview) this.resetCamera(true);
+    else this.focusCityView();
+    return this.isCityOverview;
   }
 
   rotateCameraStep(delta = 1) {
@@ -300,7 +322,6 @@ export class OfficeWorld {
   }
 
   getBackEdges() {
-    // Back edges facing away from the active isometric camera quadrant
     const map = [
       ['N', 'W'], // step 0: camera at (+X, +Z)
       ['S', 'W'], // step 1: camera at (+X, -Z)
@@ -310,12 +331,12 @@ export class OfficeWorld {
     return map[this.cameraAngleStep % 4];
   }
 
-  applyIsoAngle(step, zoom = 0.90) {
+  applyIsoAngle(step, zoom = 0.84) {
     const rad = Math.PI / 4 + step * (Math.PI / 2);
-    const dist = 30;
+    const dist = 54;
     const tx = this.controls.target.x;
     const tz = this.controls.target.z;
-    this.camera.position.set(tx + Math.sin(rad) * dist, 24.5, tz + Math.cos(rad) * dist);
+    this.camera.position.set(tx + Math.sin(rad) * dist, 43.5, tz + Math.cos(rad) * dist);
     this.camera.zoom = zoom;
     this.camera.updateProjectionMatrix();
     this.controls.update();
@@ -604,16 +625,42 @@ export class OfficeWorld {
     }
   }
 
-  // --- Sync Animated Staff Actors & Floating 3D Popups ---
+  // --- Sync Animated Chibi Staff, Visiting Vung Tau Clients & Speech Bubbles ---
 
   syncStaff(state, dt, timeSec) {
     const alive = new Set();
+    const cw = this.container.clientWidth;
+    const ch = this.container.clientHeight;
+    const activeBubbles = new Set();
+
+    const updateBubble = (id, wx, wz, bubble) => {
+      if (!bubble) return;
+      activeBubbles.add(id);
+      let el = this.bubbleEls.get(id);
+      if (!el) {
+        el = document.createElement('div');
+        el.className = 'chibi-bubble';
+        this.popupLayer.appendChild(el);
+        this.bubbleEls.set(id, el);
+      }
+      if (el.dataset.txt !== bubble.text) {
+        el.dataset.txt = bubble.text;
+        el.dataset.kind = bubble.kind || 'chat';
+        el.textContent = bubble.text;
+      }
+      const p = new THREE.Vector3(wx, 1.72, wz);
+      p.project(this.camera);
+      const sx = (p.x * 0.5 + 0.5) * cw;
+      const sy = (-p.y * 0.5 + 0.5) * ch;
+      el.style.transform = `translate(-50%, -100%) translate(${sx.toFixed(1)}px, ${sy.toFixed(1)}px)`;
+    };
+
     for (const st of state.staff) {
       alive.add(st.id);
       let actor = this.staffActors.get(st.id);
       if (!actor) {
         const roleColor = ROLES[st.role]?.color || '#3b82f6';
-        actor = createCharacterInstance(st.model, roleColor);
+        actor = createChibiCharacter({ id: st.id, name: st.name, role: st.role, roleColor });
         actor.group.userData.staffId = st.id;
         this.staffGroup.add(actor.group);
         this.staffActors.set(st.id, actor);
@@ -629,30 +676,80 @@ export class OfficeWorld {
       while (diff < -Math.PI) diff += Math.PI * 2;
       actor.group.rotation.y += diff * Math.min(1, dt * 10);
 
-      // Map simulation state to genuine Kenney GLB skeletal animation clips!
-      const speedMult = Math.max(0.6, state.speed || 0.01);
+      // Map simulation state to Chibi articulated actions + facial mood
+      const mood = st.state === 'celebrate' || st.state === 'chatting' || st.state === 'presenting'
+        ? 'excited'
+        : st.energy < 32
+          ? 'tired'
+          : st.state === 'working' || st.state === 'maintaining'
+            ? 'focused'
+            : 'normal';
+
+      let action = 'idle';
       if (state.speed === 0) {
-        actor.play('idle', 0.25);
+        action = st.state === 'working' ? 'working' : 'idle';
       } else if (st.state === 'walking') {
-        actor.play('walk', 1.25 * Math.min(2, speedMult));
+        action = 'walking';
       } else if (st.state === 'working') {
-        actor.play('sit', 1.0);
+        action = 'working';
       } else if (st.state === 'break') {
         const am = state.furniture.find((f) => f.id === st.amenityId);
-        actor.play(am?.type === 'lounge_sofa' ? 'sit' : 'interact-right', 1.0);
+        action = am?.type === 'lounge_sofa' ? 'sit' : 'coffee';
+      } else if (st.state === 'presenting') {
+        action = 'presenting';
+      } else if (st.state === 'maintaining') {
+        action = 'maintaining';
+      } else if (st.state === 'chatting') {
+        action = 'chatting';
       } else if (st.state === 'celebrate') {
-        actor.play('emote-yes', 1.25);
-      } else {
-        actor.play('idle', 1.0);
+        action = 'celebrate';
       }
 
-      actor.update(dt);
+      actor.setAction(action, mood);
+      actor.update(dt, state.speed === 0 ? 0.2 : state.speed);
+      updateBubble(st.id, wpos.x, wpos.z, st.bubble);
     }
 
     for (const [id, actor] of this.staffActors.entries()) {
       if (!alive.has(id)) {
         this.staffGroup.remove(actor.group);
         this.staffActors.delete(id);
+      }
+    }
+
+    // Visiting Vung Tau clients inside the HQ reception lobby
+    const aliveVis = new Set();
+    for (const v of (state.visitors || [])) {
+      aliveVis.add(v.id);
+      let actor = this.visitorActors.get(v.id);
+      if (!actor) {
+        actor = createChibiCharacter({ id: v.id, name: v.name, role: 'visitor', isVisitor: true });
+        this.staffGroup.add(actor.group);
+        this.visitorActors.set(v.id, actor);
+      }
+      const wp = gridToWorld(v.x, v.z);
+      actor.group.position.set(wp.x, 0.01, wp.z);
+      let diff = (v.facing || 0) - actor.group.rotation.y;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      actor.group.rotation.y += diff * Math.min(1, dt * 10);
+      actor.setAction(v.phase === 'greeting' ? 'chatting' : 'walking', v.phase === 'greeting' ? 'excited' : 'normal');
+      actor.update(dt, state.speed === 0 ? 0.2 : state.speed);
+      updateBubble(v.id, wp.x, wp.z, v.bubble);
+    }
+
+    for (const [id, actor] of this.visitorActors.entries()) {
+      if (!aliveVis.has(id)) {
+        this.staffGroup.remove(actor.group);
+        this.visitorActors.delete(id);
+      }
+    }
+
+    // Clean up expired Chibi bubbles
+    for (const [id, el] of this.bubbleEls.entries()) {
+      if (!activeBubbles.has(id)) {
+        el.remove();
+        this.bubbleEls.delete(id);
       }
     }
 
@@ -682,15 +779,13 @@ export class OfficeWorld {
       this.popupLayer.appendChild(el);
       this.activePopups.push({
         el,
-        pos: new THREE.Vector3(wp.x, 1.85, wp.z),
+        pos: new THREE.Vector3(wp.x, 2.05, wp.z),
         age: 0,
-        maxAge: 1.45,
+        maxAge: 1.5,
       });
     }
 
     // Animate & project floating popups
-    const cw = this.container.clientWidth;
-    const ch = this.container.clientHeight;
     for (let i = this.activePopups.length - 1; i >= 0; i--) {
       const p = this.activePopups[i];
       p.age += dt;
@@ -862,6 +957,15 @@ export class OfficeWorld {
         } else {
           this.hoverTileMesh.visible = false;
         }
+      } else if (this.tool.mode === 'goto') {
+        if (cell && this.lastState?.grid[tileIndex(cell.x, cell.z)]) {
+          const wp = gridToWorld(cell.x, cell.z);
+          this.hoverTileMesh.position.set(wp.x, 0.05, wp.z);
+          this.hoverTileMesh.material.color.set('#16a34a');
+          this.hoverTileMesh.visible = true;
+        } else {
+          this.hoverTileMesh.visible = false;
+        }
       } else {
         this.hoverTileMesh.visible = false;
       }
@@ -904,6 +1008,8 @@ export class OfficeWorld {
 
       if (this.tool.mode === 'furniture' && cell && this.cb.onPlaceFurniture) {
         this.cb.onPlaceFurniture(this.tool.furnType, cell.x, cell.z, this.tool.rot);
+      } else if (this.tool.mode === 'goto' && cell && this.cb.onCommandGoTo) {
+        this.cb.onCommandGoTo(this.tool.staffId, cell.x, cell.z);
       } else if (this.tool.mode === 'demolish' && cell && this.cb.onDemolish) {
         const hit = this.pickEntityFromEvent(e);
         const furn = hit?.kind === 'furniture' ? { id: hit.id } : findFurnitureAt(this.lastState, cell.x, cell.z);
@@ -934,6 +1040,7 @@ export class OfficeWorld {
       this.rebuildWorld(state);
     }
     this.syncStaff(state, dt, timeSec);
+    if (this.vungTau) this.vungTau.update(dt, timeSec, state.speed);
     this.controls.update();
     this.renderer.render(this.scene, this.camera);
   }

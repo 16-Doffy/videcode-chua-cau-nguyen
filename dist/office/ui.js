@@ -24,11 +24,14 @@ function starSvg(filled) {
 const CLOSE_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>`;
 
 const STATE_LABELS = {
-  working: 'Đang làm việc tại bàn',
-  walking: 'Đang di chuyển',
-  break: 'Đang nghỉ giải lao / pha cà phê',
-  celebrate: 'Đang ăn mừng thành tích',
-  idle: 'Đang chờ việc / tìm bàn trống',
+  working: 'Đang gõ máy làm việc tại bàn',
+  walking: 'Đang di chuyển trong trụ sở',
+  break: 'Đang thưởng thức cà phê / nghỉ ngơi',
+  presenting: 'Đang thuyết trình ý tưởng trước bảng',
+  maintaining: 'Đang kiểm tra & tối ưu Tủ Server',
+  chatting: 'Đang trao đổi ý tưởng cùng đồng nghiệp',
+  celebrate: 'Đang nhảy ăn mừng thành tích!',
+  idle: 'Đang thư giãn / sẵn sàng nhận lệnh',
 };
 
 export class OfficeUI {
@@ -103,9 +106,19 @@ export class OfficeUI {
     });
 
     // Camera & lighting buttons
+    const cityBtn = document.getElementById('cam-city');
+    if (cityBtn) {
+      cityBtn.addEventListener('click', () => {
+        const isCity = this.h.onToggleCityView();
+        cityBtn.setAttribute('aria-pressed', String(!!isCity));
+      });
+    }
     document.getElementById('cam-rot-l').addEventListener('click', () => this.h.onRotateCam(-1));
     document.getElementById('cam-rot-r').addEventListener('click', () => this.h.onRotateCam(1));
-    document.getElementById('cam-reset').addEventListener('click', () => this.h.onResetCam());
+    document.getElementById('cam-reset').addEventListener('click', () => {
+      if (cityBtn) cityBtn.setAttribute('aria-pressed', 'false');
+      this.h.onResetCam();
+    });
     document.getElementById('toggle-cutaway').addEventListener('click', (e) => {
       const btn = e.currentTarget;
       const next = btn.getAttribute('aria-pressed') !== 'true';
@@ -223,6 +236,17 @@ export class OfficeUI {
         this.h.onClearSelection();
         return;
       }
+      const cmdGoto = e.target.closest('[data-cmd-goto]');
+      if (cmdGoto) { this.h.onStartGoTo(cmdGoto.dataset.cmdGoto); return; }
+      const cmdCoffee = e.target.closest('[data-cmd-coffee]');
+      if (cmdCoffee) { this.h.onCmdCoffee(cmdCoffee.dataset.cmdCoffee); return; }
+      const cmdPresent = e.target.closest('[data-cmd-present]');
+      if (cmdPresent) { this.h.onCmdPresent(cmdPresent.dataset.cmdPresent); return; }
+      const cmdServer = e.target.closest('[data-cmd-server]');
+      if (cmdServer) { this.h.onCmdServer(cmdServer.dataset.cmdServer); return; }
+      const cmdChat = e.target.closest('[data-cmd-chat]');
+      if (cmdChat) { this.h.onCmdChat(cmdChat.dataset.cmdChat); return; }
+
       const trainBtn = e.target.closest('[data-train-id]');
       if (trainBtn) { this.h.onTrain(trainBtn.dataset.trainId); this.renderInspector(); return; }
       const boostBtn = e.target.closest('[data-boost-id]');
@@ -281,6 +305,10 @@ export class OfficeUI {
       this.$modeBanner.hidden = false;
       this.$btnRotate.hidden = true;
       this.$modeText.textContent = 'Chế độ Dỡ bỏ: nhấp vào đồ nội thất hoặc ô sàn trống để dỡ (hoàn 65%)';
+    } else if (tool.mode === 'goto') {
+      this.$modeBanner.hidden = false;
+      this.$btnRotate.hidden = true;
+      this.$modeText.textContent = previewText || 'Dẫn Chibi đi tới: nhấp vào một ô sàn bất kỳ trong văn phòng';
     } else {
       this.$modeBanner.hidden = true;
     }
@@ -361,7 +389,7 @@ export class OfficeUI {
     );
     if (isDynamicDrawer && state.speed > 0) {
       const now = performance.now();
-      if (!this._lastDrawerRefresh || now - this._lastDrawerRefresh > 1500) {
+      if (!this._lastDrawerRefresh || now - this._lastDrawerRefresh > 2400) {
         this._lastDrawerRefresh = now;
         this.renderDrawer(true);
       }
@@ -426,7 +454,7 @@ export class OfficeUI {
 
   getDrawerFingerprint(s) {
     if (this.activeDrawer === 'staff') {
-      return `staff:${this.staffTab}:${s.staff.map((x) => `${x.id}:${x.level}:${x.state}:${Math.round(x.energy / 4)}:${Math.round(x.morale / 4)}:${x.deskId}`).join(',')}`;
+      return `staff:${this.staffTab}:${s.staff.map((x) => `${x.id}:${x.level}:${x.state}:${Math.round(x.energy / 10)}:${Math.round(x.morale / 10)}:${x.deskId}`).join(',')}`;
     }
     if (this.activeDrawer === 'contracts') {
       return `contracts:${s.activeProjects.map((p) => `${p.uid}:${p.daysLeft}:${Math.floor(p.progress.code + p.progress.design + p.progress.marketing)}`).join(',')}:${s.availableContracts.map((c) => c.uid).join(',')}`;
@@ -750,6 +778,14 @@ export class OfficeUI {
             <label><span>Tinh thần</span><span>${Math.round(st.morale)}%</span></label>
             <div class="meter-bar"><span style="width:${Math.round(st.morale)}%;background:#16a34a"></span></div>
           </div>
+        </div>
+        <div class="cmd-label">Tương tác &amp; Thao tác Chibi</div>
+        <div class="cmd-grid">
+          <button type="button" class="cmd-btn wide" data-cmd-goto="${st.id}">Dẫn đi tới vị trí trên sàn…</button>
+          <button type="button" class="cmd-btn" data-cmd-coffee="${st.id}">Pha cà phê</button>
+          <button type="button" class="cmd-btn" data-cmd-present="${st.id}">Thuyết trình</button>
+          <button type="button" class="cmd-btn" data-cmd-server="${st.id}">Kiểm tra Server</button>
+          <button type="button" class="cmd-btn" data-cmd-chat="${st.id}">Nói chuyện team</button>
         </div>
         <div class="insp-actions">
           <button type="button" class="btn-secondary" data-boost-id="${st.id}">Thưởng ($250)</button>

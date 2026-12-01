@@ -7,6 +7,7 @@ import {
   createEmptyState, paintRoomRect, clearRoomCell,
   canPlaceFurniture, placeFurniture, removeFurniture,
   hireStaff, trainStaff, boostStaff, fireStaff,
+  commandStaffGoTo, commandStaffCoffee, commandStaffPresent, commandStaffServer, commandStaffChat,
   refreshAvailableContracts, acceptContract,
   findPath, computeMetrics, tick, serializeState,
 } from '../dist/office/sim.js';
@@ -149,6 +150,37 @@ test('Contract acceptance enforces tier project limit', () => {
   assert.equal(a1.ok, true);
   const a2 = acceptContract(s, s.availableContracts[0].uid);
   assert.equal(a2.ok, false, 'Tier 1 allows max 1 active project');
+});
+
+test('Chibi interactive commands (goto, coffee, present, server, chat) and Vung Tau visitors work', () => {
+  const s = buildShowcaseOffice();
+  const ceo = s.staff[0];
+  const dev = s.staff[1];
+
+  assert.equal(commandStaffGoTo(s, ceo.id, 8, 8).ok, true);
+  assert.equal(ceo.state, 'walking');
+  assert.equal(commandStaffCoffee(s, dev.id).ok, true);
+  assert.equal(dev.nextState, 'break');
+  assert.equal(commandStaffPresent(s, s.staff[3].id).ok, true);
+  assert.equal(s.staff[3].nextState, 'presenting');
+  assert.equal(commandStaffServer(s, s.staff[2].id).ok, true);
+  assert.equal(s.staff[2].nextState, 'maintaining');
+  assert.equal(commandStaffChat(s, s.staff[4].id).ok, true);
+  assert.equal(s.staff[4].nextState, 'chatting');
+
+  // Tick enough time for Chibi commands to arrive/complete and a Vung Tau visitor to enter & tip!
+  s.speed = 4;
+  for (let i = 0; i < 450; i++) tick(s, 0.08);
+  assert.ok(s.stats.interactions >= 5, 'expected interaction counter >= 5');
+  assert.ok(s.stats.visitorsServed >= 1, `expected Vung Tau visitors served >= 1, got ${s.stats.visitorsServed}`);
+  // Regression guard: ensure no Chibi energy/morale or active project progress ever turns NaN
+  for (const st of s.staff) {
+    assert.ok(Number.isFinite(st.energy), `finite energy for ${st.name}`);
+    assert.ok(Number.isFinite(st.morale), `finite morale for ${st.name}`);
+  }
+  for (const p of s.activeProjects) {
+    assert.ok(Number.isFinite(p.progress.code) && Number.isFinite(p.progress.design) && Number.isFinite(p.progress.marketing), 'finite project progress');
+  }
 });
 
 console.log(`All ${passed} Third’s Office simulation tests passed!`);

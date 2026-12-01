@@ -35,7 +35,7 @@ export function furnitureFootprint(type, x, z, rot = 0) {
   return cells;
 }
 
-export function createEmptyState({ admin = false, companyName = 'Third’s Studio' } = {}) {
+export function createEmptyState({ admin = false, companyName = 'Third’s Studio · Vũng Tàu' } = {}) {
   return {
     version: 1,
     companyName,
@@ -51,6 +51,8 @@ export function createEmptyState({ admin = false, companyName = 'Third’s Studi
     grid: new Array(GRID.SIZE * GRID.SIZE).fill(null),
     furniture: [],
     staff: [],
+    visitors: [],
+    visitorSpawnTimer: 4,
     activeProjects: [],
     availableContracts: [],
     completedGoals: [],
@@ -60,6 +62,8 @@ export function createEmptyState({ admin = false, companyName = 'Third’s Studi
       failedContracts: 0,
       totalEarned: 0,
       totalSpent: 0,
+      interactions: 0,
+      visitorsServed: 0,
     },
     // Ephemeral queues drained by the view/UI layer
     toasts: [],
@@ -413,12 +417,16 @@ export function hireStaff(state, role, { free = false, name = null, level = 1, s
     targetX: spawn.x,
     targetZ: spawn.z,
     path: [],
-    state: 'idle', // 'idle' | 'walking' | 'working' | 'break' | 'celebrate'
+    state: 'idle', // 'idle' | 'walking' | 'working' | 'break' | 'presenting' | 'maintaining' | 'chatting' | 'celebrate'
+    nextState: null, // state to enter upon finishing walking
     stateTimer: 0.4,
+    autoActionTimer: 9 + Math.random() * 14,
     energy: 82 + Math.floor(Math.random() * 16),
     morale: 84 + Math.floor(Math.random() * 14),
     deskId: null,
     amenityId: null,
+    partnerId: null,
+    bubble: null,
     facing: 0,
     xp: 0,
   };
@@ -489,6 +497,136 @@ export function fireStaff(state, staffId) {
   const [removed] = state.staff.splice(idx, 1);
   assignDesks(state);
   pushToast(state, `${removed.name} đã rời công ty.`, 'info');
+  return { ok: true };
+}
+
+// --- Interactive Chibi Commands (User-triggered or autonomous) ---
+
+function findNearestFurnitureOfTypes(state, types, x, z) {
+  let best = null;
+  let bestDist = Infinity;
+  for (const f of state.furniture) {
+    if (!types.includes(f.type)) continue;
+    const d = Math.hypot(f.x - x, f.z - z);
+    if (d < bestDist) { bestDist = d; best = f; }
+  }
+  return best;
+}
+
+function getAdjacentStandTile(state, item) {
+  const candidates = [
+    { x: item.x, z: item.z + 1, facing: Math.PI },
+    { x: item.x + 1, z: item.z, facing: -Math.PI / 2 },
+    { x: item.x, z: item.z - 1, facing: 0 },
+    { x: item.x - 1, z: item.z, facing: Math.PI / 2 },
+  ];
+  for (const c of candidates) {
+    if (inBounds(c.x, c.z) && state.grid[tileIndex(c.x, c.z)] && !findFurnitureAt(state, c.x, c.z)) {
+      return c;
+    }
+  }
+  return { x: item.x, z: item.z, facing: 0 };
+}
+
+export function setBubble(st, kind, text, ttl = 4.2) {
+  st.bubble = { kind, text, ttl };
+}
+
+export function commandStaffGoTo(state, staffId, x, z) {
+  const st = state.staff.find((s) => s.id === staffId);
+  if (!st) return { ok: false, reason: 'Không tìm thấy nhân viên' };
+  if (!inBounds(x, z) || !state.grid[tileIndex(x, z)]) {
+    return { ok: false, reason: 'Hãy nhấp vào một ô sàn bên trong văn phòng' };
+  }
+  st.amenityId = null;
+  st.partnerId = null;
+  st.path = findPath(state, st.x, st.z, x, z);
+  st.state = 'walking';
+  st.nextState = 'idle';
+  st.stateTimer = 4.0;
+  setBubble(st, 'star', 'Đi ngay!', 2.6);
+  state.stats.interactions = (state.stats.interactions || 0) + 1;
+  return { ok: true };
+}
+
+export function commandStaffCoffee(state, staffId, { silent = false } = {}) {
+  const st = state.staff.find((s) => s.id === staffId);
+  if (!st) return { ok: false, reason: 'Không tìm thấy nhân viên' };
+  const target = findNearestFurnitureOfTypes(state, ['coffee_bar', 'vending_machine', 'lounge_sofa', 'office_fridge'], st.x, st.z);
+  if (!target) return { ok: false, reason: 'Chưa có máy pha cà phê, máy bán hàng hay sofa' };
+  const stand = getAdjacentStandTile(state, target);
+  st.amenityId = target.id;
+  st.partnerId = null;
+  st.path = findPath(state, st.x, st.z, stand.x, stand.z);
+  st.state = 'walking';
+  st.nextState = 'break';
+  st.targetFacing = stand.facing;
+  setBubble(st, 'coffee', 'Đi pha cà phê', 3.4);
+  if (!silent) {
+    state.stats.interactions = (state.stats.interactions || 0) + 1;
+    pushToast(state, `${st.name} đang đi lấy cà phê & nghỉ ngơi.`, 'info');
+  }
+  return { ok: true };
+}
+
+export function commandStaffPresent(state, staffId, { silent = false } = {}) {
+  const st = state.staff.find((s) => s.id === staffId);
+  if (!st) return { ok: false, reason: 'Không tìm thấy nhân viên' };
+  const target = findNearestFurnitureOfTypes(state, ['whiteboard', 'tv_screen', 'meeting_table'], st.x, st.z);
+  if (!target) return { ok: false, reason: 'Cần Bảng trắng KPI, Màn hình 4K hoặc Bàn họp để thuyết trình' };
+  const stand = getAdjacentStandTile(state, target);
+  st.amenityId = target.id;
+  st.partnerId = null;
+  st.path = findPath(state, st.x, st.z, stand.x, stand.z);
+  st.state = 'walking';
+  st.nextState = 'presenting';
+  st.targetFacing = stand.facing;
+  setBubble(st, 'idea', 'Trình bày ý tưởng', 3.6);
+  if (!silent) {
+    state.stats.interactions = (state.stats.interactions || 0) + 1;
+    pushToast(state, `${st.name} đang đi tới bảng thuyết trình ý tưởng!`, 'good');
+  }
+  return { ok: true };
+}
+
+export function commandStaffServer(state, staffId, { silent = false } = {}) {
+  const st = state.staff.find((s) => s.id === staffId);
+  if (!st) return { ok: false, reason: 'Không tìm thấy nhân viên' };
+  const target = findNearestFurnitureOfTypes(state, ['server_rack'], st.x, st.z);
+  if (!target) return { ok: false, reason: 'Chưa có Tủ Server Rack trong văn phòng' };
+  const stand = getAdjacentStandTile(state, target);
+  st.amenityId = target.id;
+  st.partnerId = null;
+  st.path = findPath(state, st.x, st.z, stand.x, stand.z);
+  st.state = 'walking';
+  st.nextState = 'maintaining';
+  st.targetFacing = stand.facing;
+  setBubble(st, 'server', 'Kiểm tra Server', 3.6);
+  if (!silent) {
+    state.stats.interactions = (state.stats.interactions || 0) + 1;
+    pushToast(state, `${st.name} đang sang kiểm tra & tối ưu Tủ Server Rack.`, 'good');
+  }
+  return { ok: true };
+}
+
+export function commandStaffChat(state, staffId, { silent = false } = {}) {
+  const st = state.staff.find((s) => s.id === staffId);
+  if (!st) return { ok: false, reason: 'Không tìm thấy nhân viên' };
+  const others = state.staff.filter((o) => o.id !== staffId && o.state !== 'walking');
+  if (!others.length) return { ok: false, reason: 'Chưa có đồng nghiệp rảnh để trò chuyện' };
+  others.sort((a, b) => Math.hypot(a.x - st.x, a.z - st.z) - Math.hypot(b.x - st.x, b.z - st.z));
+  const partner = others[0];
+  const stand = getAdjacentStandTile(state, { x: Math.round(partner.x), z: Math.round(partner.z) });
+  st.amenityId = null;
+  st.partnerId = partner.id;
+  st.path = findPath(state, st.x, st.z, stand.x, stand.z);
+  st.state = 'walking';
+  st.nextState = 'chatting';
+  setBubble(st, 'chat', `Hỏi ${partner.name.split(' ').pop()}`, 3.4);
+  if (!silent) {
+    state.stats.interactions = (state.stats.interactions || 0) + 1;
+    pushToast(state, `${st.name} đang đi trao đổi công việc với ${partner.name}.`, 'info');
+  }
   return { ok: true };
 }
 
@@ -770,12 +908,16 @@ export function tick(state, realDt) {
     advanceDay(state, metrics);
   }
 
-  // Staff FSM & work production
+  // Staff FSM & rich interactive behaviors
   const comfortFactor = 1 - Math.min(0.42, metrics.comfort / 260);
   const completedNow = [];
 
   for (const st of state.staff) {
     const roleDef = ROLES[st.role];
+    if (st.bubble) {
+      st.bubble.ttl -= dt;
+      if (st.bubble.ttl <= 0) st.bubble = null;
+    }
 
     if (st.state === 'celebrate') {
       st.stateTimer -= dt;
@@ -785,11 +927,37 @@ export function tick(state, realDt) {
 
     if (st.state === 'walking') {
       if (!st.path || !st.path.length) {
-        st.state = st.amenityId ? 'break' : (st.deskId ? 'working' : 'idle');
-        st.stateTimer = st.state === 'break' ? 4.2 : 3.0;
-        if (st.state === 'working' && st.deskId) {
+        const amObj = st.amenityId ? state.furniture.find((f) => f.id === st.amenityId) : null;
+        const isTrueAmenity = !!(amObj && FURNITURE[amObj.type]?.amenity);
+        const dest = st.nextState || (isTrueAmenity ? 'break' : (st.deskId ? 'working' : 'idle'));
+        st.nextState = null;
+        st.state = dest;
+        if (dest === 'break') {
+          st.stateTimer = 4.6;
+          if (st.targetFacing !== undefined) st.facing = st.targetFacing;
+          setBubble(st, 'coffee', 'Cà phê nóng!', 4.2);
+        } else if (dest === 'presenting') {
+          st.stateTimer = 5.2;
+          if (st.targetFacing !== undefined) st.facing = st.targetFacing;
+          setBubble(st, 'idea', 'Thuyết trình KPI', 4.8);
+        } else if (dest === 'maintaining') {
+          st.stateTimer = 4.8;
+          if (st.targetFacing !== undefined) st.facing = st.targetFacing;
+          setBubble(st, 'server', 'Tối ưu Cloud', 4.5);
+        } else if (dest === 'chatting') {
+          st.stateTimer = 4.2;
+          const p = state.staff.find((o) => o.id === st.partnerId);
+          if (p) {
+            st.facing = Math.atan2(p.x - st.x, p.z - st.z);
+            setBubble(st, 'chat', 'Trao đổi team!', 4.0);
+            setBubble(p, 'chat', 'Tuyệt vời!', 3.8);
+          }
+        } else if (dest === 'working' && st.deskId) {
+          st.stateTimer = 3.5;
           const desk = state.furniture.find((f) => f.id === st.deskId);
           if (desk) st.facing = getDeskSeatPos(desk).facing;
+        } else {
+          st.stateTimer = 3.0;
         }
         continue;
       }
@@ -797,7 +965,7 @@ export function tick(state, realDt) {
       const dx = next.x - st.x;
       const dz = next.z - st.z;
       const dist = Math.hypot(dx, dz);
-      const moveSpeed = 2.45;
+      const moveSpeed = 2.55;
       if (dist <= moveSpeed * dt + 0.04) {
         st.x = next.x;
         st.z = next.z;
@@ -810,13 +978,80 @@ export function tick(state, realDt) {
       continue;
     }
 
+    if (st.state === 'presenting') {
+      st.stateTimer -= dt;
+      if (st.stateTimer <= 0) {
+        const proj = state.activeProjects[0];
+        if (proj) {
+          proj.progress.design = Math.min(proj.need.design, proj.progress.design + 10 + st.level * 2);
+          pushPopup(state, st.x, st.z, `+${10 + st.level * 2} Design`, '#0d9488');
+          if (
+            proj.progress.code >= proj.need.code &&
+            proj.progress.design >= proj.need.design &&
+            proj.progress.marketing >= proj.need.marketing &&
+            !completedNow.includes(proj)
+          ) completedNow.push(proj);
+        } else {
+          state.reputation += 4;
+          pushPopup(state, st.x, st.z, '+4 Uy tín', '#0d9488');
+        }
+        st.morale = Math.min(100, st.morale + 10);
+        st.amenityId = null;
+        st.state = 'idle';
+        st.stateTimer = 0.4;
+      }
+      continue;
+    }
+
+    if (st.state === 'maintaining') {
+      st.stateTimer -= dt;
+      if (st.stateTimer <= 0) {
+        const proj = state.activeProjects[0];
+        if (proj) {
+          proj.progress.code = Math.min(proj.need.code, proj.progress.code + 12 + st.level * 2);
+          pushPopup(state, st.x, st.z, `+${12 + st.level * 2} Code`, '#2563eb');
+          if (
+            proj.progress.code >= proj.need.code &&
+            proj.progress.design >= proj.need.design &&
+            proj.progress.marketing >= proj.need.marketing &&
+            !completedNow.includes(proj)
+          ) completedNow.push(proj);
+        } else {
+          state.money += 120;
+          pushPopup(state, st.x, st.z, '+$120 Cloud', '#16a34a');
+        }
+        st.amenityId = null;
+        st.state = 'idle';
+        st.stateTimer = 0.4;
+      }
+      continue;
+    }
+
+    if (st.state === 'chatting') {
+      st.stateTimer -= dt;
+      if (st.stateTimer <= 0) {
+        st.morale = Math.min(100, st.morale + 22);
+        const p = state.staff.find((o) => o.id === st.partnerId);
+        if (p) p.morale = Math.min(100, p.morale + 16);
+        pushPopup(state, st.x, st.z, '+Tinh thần', '#16a34a');
+        st.partnerId = null;
+        st.state = 'idle';
+        st.stateTimer = 0.4;
+      }
+      continue;
+    }
+
     if (st.state === 'break') {
       const am = state.furniture.find((f) => f.id === st.amenityId);
       const amDef = am ? FURNITURE[am.type] : null;
       const rm = getRoomAt(state, Math.round(st.x), Math.round(st.z));
       const roomRegen = rm === 'lounge' ? 1.65 : 1.0;
-      st.energy = Math.min(100, st.energy + (amDef ? amDef.energyRestore * 0.28 : 10) * roomRegen * dt);
-      st.morale = Math.min(100, st.morale + (amDef ? amDef.moraleRestore * 0.25 : 7) * roomRegen * dt);
+      const eRate = Number.isFinite(amDef?.energyRestore) ? amDef.energyRestore * 0.28 : 10;
+      const mRate = Number.isFinite(amDef?.moraleRestore) ? amDef.moraleRestore * 0.25 : 7;
+      if (!Number.isFinite(st.energy)) st.energy = 80;
+      if (!Number.isFinite(st.morale)) st.morale = 80;
+      st.energy = Math.min(100, st.energy + eRate * roomRegen * dt);
+      st.morale = Math.min(100, st.morale + mRate * roomRegen * dt);
       st.stateTimer -= dt;
       if (st.stateTimer <= 0 || (st.energy >= 92 && st.morale >= 88)) {
         st.amenityId = null;
@@ -826,16 +1061,17 @@ export function tick(state, realDt) {
       continue;
     }
 
+    // Defensive guard so no employee stat can ever become NaN
+    if (!Number.isFinite(st.energy)) st.energy = 80;
+    if (!Number.isFinite(st.morale)) st.morale = 80;
+
     // Check if staff needs a break
-    if (st.energy < 24 || st.morale < 28) {
+    if (st.energy < 28 || st.morale < 32) {
       const am = findNearestAmenity(state, st.x, st.z);
       if (am) {
-        st.amenityId = am.id;
-        st.path = findPath(state, st.x, st.z, am.x, am.z);
-        st.state = 'walking';
+        commandStaffCoffee(state, st.id, { silent: true });
         continue;
       } else {
-        // Rest in place slowly if no coffee/sofa yet
         st.energy = Math.min(100, st.energy + 6 * dt);
         st.morale = Math.min(100, st.morale + 3 * dt);
       }
@@ -852,9 +1088,21 @@ export function tick(state, realDt) {
       if (Math.hypot(st.x - seat.x, st.z - seat.z) > 0.45) {
         st.path = findPath(state, st.x, st.z, seat.x, seat.z);
         st.state = 'walking';
+        st.nextState = 'working';
         continue;
       }
       st.facing = seat.facing;
+
+      // Autonomous office life: periodically get up to present on whiteboard, inspect server, grab coffee, or chat!
+      st.autoActionTimer = (st.autoActionTimer ?? 14) - dt;
+      if (st.autoActionTimer <= 0) {
+        st.autoActionTimer = 18 + Math.random() * 18;
+        const roll = Math.random();
+        if (st.role === 'dev' && roll < 0.45 && commandStaffServer(state, st.id, { silent: true }).ok) continue;
+        if ((st.role === 'designer' || st.role === 'ceo') && roll < 0.45 && commandStaffPresent(state, st.id, { silent: true }).ok) continue;
+        if (roll < 0.35 && commandStaffCoffee(state, st.id, { silent: true }).ok) continue;
+        if (roll < 0.65 && commandStaffChat(state, st.id, { silent: true }).ok) continue;
+      }
 
       // Energy & morale drain while working
       st.energy = Math.max(5, st.energy - 1.55 * comfortFactor * dt);
@@ -931,6 +1179,101 @@ export function tick(state, realDt) {
       completeProject(state, proj, metrics);
     }
   }
+
+  // Visiting Vung Tau clients walking into the Reception Lobby!
+  tickVisitors(state, dt);
+}
+
+function tickVisitors(state, dt) {
+  if (!Array.isArray(state.visitors)) state.visitors = [];
+  state.visitorSpawnTimer = (state.visitorSpawnTimer ?? 6) - dt;
+
+  // Spawn up to 2 visiting clients strolling in from Thuy Van coastal avenue
+  if (state.visitorSpawnTimer <= 0 && state.visitors.length < 2) {
+    state.visitorSpawnTimer = 14 + Math.random() * 10;
+    const recDesk = state.furniture.find((f) => f.type === 'reception_desk');
+    const entry = findSpawnTile(state, 'reception');
+    if (recDesk || entry) {
+      const targetTile = recDesk
+        ? { x: Math.min(GRID.SIZE - 1, recDesk.x), z: Math.min(GRID.SIZE - 1, recDesk.z + 1) }
+        : entry;
+      const startTile = findSouthEntryTile(state);
+      const vNames = ['Khách Bãi Sau', 'Đối tác Vũng Tàu', 'Nhà đầu tư', 'Khách du lịch'];
+      const vis = {
+        id: allocId(state, 'vis'),
+        name: vNames[state.nextId % vNames.length],
+        x: startTile.x,
+        z: startTile.z,
+        facing: Math.PI,
+        phase: 'arriving', // 'arriving' | 'greeting' | 'leaving'
+        timer: 4.5,
+        path: findPath(state, startTile.x, startTile.z, targetTile.x, targetTile.z),
+        exitX: startTile.x,
+        exitZ: startTile.z,
+        bubble: { kind: 'chat', text: 'Ghé thăm HQ!', ttl: 3.5 },
+      };
+      state.visitors.push(vis);
+    }
+  }
+
+  for (let i = state.visitors.length - 1; i >= 0; i--) {
+    const v = state.visitors[i];
+    if (v.bubble) {
+      v.bubble.ttl -= dt;
+      if (v.bubble.ttl <= 0) v.bubble = null;
+    }
+    if (v.phase === 'arriving' || v.phase === 'leaving') {
+      if (!v.path || !v.path.length) {
+        if (v.phase === 'arriving') {
+          v.phase = 'greeting';
+          v.timer = 4.5;
+          v.facing = Math.PI;
+          v.bubble = { kind: 'star', text: 'Rất ấn tượng!', ttl: 4.0 };
+        } else {
+          state.visitors.splice(i, 1);
+        }
+        continue;
+      }
+      const next = v.path[0];
+      const dx = next.x - v.x;
+      const dz = next.z - v.z;
+      const dist = Math.hypot(dx, dz);
+      const spd = 2.0;
+      if (dist <= spd * dt + 0.05) {
+        v.x = next.x;
+        v.z = next.z;
+        v.path.shift();
+      } else {
+        v.x += (dx / dist) * spd * dt;
+        v.z += (dz / dist) * spd * dt;
+        v.facing = Math.atan2(dx, dz);
+      }
+    } else if (v.phase === 'greeting') {
+      v.timer -= dt;
+      if (v.timer <= 0) {
+        const hasRec = state.staff.some((s) => s.role === 'reception');
+        const tip = hasRec ? 220 : 120;
+        const rep = hasRec ? 3 : 1;
+        state.money += tip;
+        state.reputation += rep;
+        state.stats.visitorsServed = (state.stats.visitorsServed || 0) + 1;
+        pushPopup(state, v.x, v.z, `+$${tip} Khách ghé`, '#d97706');
+        v.phase = 'leaving';
+        v.path = findPath(state, v.x, v.z, v.exitX, v.exitZ);
+      }
+    }
+  }
+}
+
+function findSouthEntryTile(state) {
+  let best = null;
+  for (let z = GRID.SIZE - 1; z >= 0; z--) {
+    for (let x = 0; x < GRID.SIZE; x++) {
+      if (state.grid[tileIndex(x, z)] === 'reception') return { x, z };
+      if (!best && state.grid[tileIndex(x, z)]) best = { x, z };
+    }
+  }
+  return best || { x: 8, z: 11 };
 }
 
 function pickProjectForStaff(state, st) {
@@ -966,6 +1309,18 @@ export function loadState() {
     }
     parsed.toasts = [];
     parsed.popups = [];
+    if (!Array.isArray(parsed.visitors)) parsed.visitors = [];
+    for (const st of (parsed.staff || [])) {
+      if (!Number.isFinite(st.energy)) st.energy = 85;
+      if (!Number.isFinite(st.morale)) st.morale = 85;
+    }
+    for (const p of (parsed.activeProjects || [])) {
+      if (p.progress) {
+        if (!Number.isFinite(p.progress.code)) p.progress.code = 0;
+        if (!Number.isFinite(p.progress.design)) p.progress.design = 0;
+        if (!Number.isFinite(p.progress.marketing)) p.progress.marketing = 0;
+      }
+    }
     parsed.dirtyWorld = true;
     return parsed;
   } catch {

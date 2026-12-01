@@ -71,12 +71,43 @@ button:focus-visible, a:focus-visible {
   font-weight: 800;
   padding: 3px 9px;
   border-radius: 999px;
-  background: rgba(255, 252, 247, 0.92);
+  background: rgba(255, 252, 247, 0.94);
   border: 1px solid rgba(120, 94, 68, 0.18);
-  box-shadow: 0 4px 12px rgba(30, 22, 12, 0.12);
+  box-shadow: 0 4px 12px rgba(30, 22, 12, 0.14);
   white-space: nowrap;
   will-change: transform, opacity;
 }
+
+.chibi-bubble {
+  position: absolute;
+  top: 0;
+  left: 0;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 4px 9px;
+  border-radius: 10px;
+  background: rgba(255, 252, 247, 0.94);
+  color: #1e293b;
+  border: 1.5px solid rgba(37, 99, 235, 0.35);
+  box-shadow: 0 4px 14px rgba(30, 22, 12, 0.15);
+  white-space: nowrap;
+  will-change: transform;
+}
+.chibi-bubble::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: -6px;
+  transform: translateX(-50%);
+  border-left: 5px solid transparent;
+  border-right: 5px solid transparent;
+  border-top: 6px solid rgba(255, 252, 247, 0.96);
+}
+.chibi-bubble[data-kind="coffee"] { border-color: rgba(180, 83, 9, 0.55); color: #9a3412; }
+.chibi-bubble[data-kind="idea"] { border-color: rgba(13, 148, 136, 0.55); color: #0f766e; }
+.chibi-bubble[data-kind="server"] { border-color: rgba(37, 99, 235, 0.55); color: #1d4ed8; }
+.chibi-bubble[data-kind="chat"] { border-color: rgba(22, 163, 74, 0.55); color: #15803d; }
+.chibi-bubble[data-kind="star"] { border-color: rgba(234, 88, 12, 0.6); color: #c2410c; }
 
 /* Top Floating Studio HUD */
 .hud {
@@ -135,6 +166,14 @@ button:focus-visible, a:focus-visible {
   font-size: 15px;
   letter-spacing: -0.01em;
   color: #292524;
+}
+.loc-pill {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(14, 165, 233, 0.14);
+  color: #0369a1;
 }
 .tier-pill {
   font-size: 11px;
@@ -742,18 +781,18 @@ button:focus-visible, a:focus-visible {
   color: var(--muted);
 }
 
-/* Inspector Floating Card (Right side) */
+/* Inspector Floating Card (Right side, clear of right camera stack) */
 .inspector {
   position: fixed;
   top: 76px;
-  right: 12px;
+  right: 70px;
   z-index: 22;
-  width: 286px;
+  width: 282px;
   background: var(--glass-solid);
   border: 1px solid var(--glass-border);
   border-radius: var(--radius);
   box-shadow: var(--shadow);
-  padding: 14px;
+  padding: 13px;
 }
 .inspector[hidden] { display: none; }
 .insp-head {
@@ -777,8 +816,38 @@ button:focus-visible, a:focus-visible {
   display: flex;
   gap: 6px;
   flex-wrap: wrap;
-  margin-top: 12px;
+  margin-top: 10px;
 }
+.cmd-label {
+  margin: 12px 0 6px;
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.cmd-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.cmd-btn {
+  border: 1px solid var(--glass-border);
+  border-radius: 8px;
+  padding: 6px 8px;
+  background: rgba(120, 94, 68, 0.06);
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 700;
+  text-align: center;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+.cmd-btn:hover {
+  background: var(--accent-soft);
+  border-color: rgba(37, 99, 235, 0.45);
+  color: #1d4ed8;
+}
+.cmd-btn.wide { grid-column: 1 / -1; }
 
 /* Goals List */
 .goal-item {
@@ -873,25 +942,27 @@ button:focus-visible, a:focus-visible {
 }
 .foot-link {
   pointer-events: auto;
-  border: none;
-  background: transparent;
-  color: #57534e;
-  font-size: 11.5px;
-  font-weight: 600;
+  border: 1px solid rgba(120, 94, 68, 0.16);
+  background: rgba(255, 252, 247, 0.86);
+  backdrop-filter: blur(8px);
+  color: #334155;
+  font-size: 11px;
+  font-weight: 700;
   text-decoration: none;
-  padding: 2px 6px;
-  border-radius: 6px;
+  padding: 3px 8px;
+  border-radius: 999px;
   transition: color 160ms ease, background-color 160ms ease;
 }
-.foot-link:hover { color: #1c1917; text-decoration: underline; }
+.foot-link:hover { color: #0f172a; background: #fffcf7; text-decoration: none; }
 
 body[data-theme="night"] .foot-link {
-  color: #cbd5e1;
-  background: rgba(15, 23, 42, 0.45);
+  color: #e2e8f0;
+  border-color: rgba(148, 163, 184, 0.25);
+  background: rgba(15, 23, 42, 0.68);
 }
 body[data-theme="night"] .foot-link:hover {
   color: #ffffff;
-  background: rgba(15, 23, 42, 0.72);
+  background: rgba(15, 23, 42, 0.88);
 }
 
 /* Loading Overlay */
