@@ -129,7 +129,9 @@ ui = new OfficeUI({
   },
   onToggleCutaway(on) {
     world.cutawayMode = on;
+    if (!world.isCityOverview) world.userCutawayPref = on;
     state.dirtyWorld = true;
+    pushToast(state, on ? 'Chế độ Mặt cắt nội thất (Cutaway)' : 'Chế độ Toàn bộ tòa nhà & Mái kính', 'info');
   },
   onCycleLighting() {
     const idx = (LIGHT_MODES.indexOf(state.lighting || 'day') + 1) % LIGHT_MODES.length;

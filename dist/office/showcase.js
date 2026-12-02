@@ -20,13 +20,13 @@ export function buildShowcaseOffice({ admin = false } = {}) {
   s.reputation = 55;
   s.mrr = 140;
 
-  // 1. Rooms (90 floor tiles total, classic cutaway cross/stepped footprint)
+  // 1. Rooms (102 floor tiles total, classic stepped architectural footprint with open South Lobby!)
   paintRoomRect(s, 3, 3, 6, 6, 'ceo', { free: true });         // 16 tiles (top peak)
   paintRoomRect(s, 3, 7, 6, 11, 'dev', { free: true });        // 20 tiles (left wing)
-  paintRoomRect(s, 7, 7, 10, 11, 'reception', { free: true }); // 20 tiles (center lobby)
+  paintRoomRect(s, 7, 7, 10, 11, 'reception', { free: true }); // 20 tiles (center front lobby facing Thuy Van!)
   paintRoomRect(s, 7, 3, 12, 6, 'meeting', { free: true });    // 24 tiles (right wing)
   paintRoomRect(s, 11, 8, 14, 11, 'sales', { free: true });    // 16 tiles (bottom-right)
-  paintRoomRect(s, 7, 12, 9, 13, 'lounge', { free: true });    // 6 tiles (bottom-left pantry)
+  paintRoomRect(s, 4, 12, 6, 13, 'lounge', { free: true });    // 6 tiles (south-west pantry opening to patio)
   // Total: 102 tiles (leaves 18 tiles to reach the 120-tile expansion goal!)
 
   // 2. CEO Suite furniture (x:3..6, z:3..6)
@@ -47,11 +47,11 @@ export function buildShowcaseOffice({ admin = false } = {}) {
   placeFurniture(s, 'dev_station', 4, 10, 2, { free: true });
   placeFurniture(s, 'small_plant', 3, 7, 0, { free: true });
 
-  // 4. Center Reception & Lobby (x:7..10, z:7..11)
+  // 4. Center Reception & Lobby (x:7..10, z:7..11) — grand clear aisle from South main doors (8..9, 11) to reception desk!
   placeFurniture(s, 'reception_desk', 7, 7, 0, { free: true });
   placeFurniture(s, 'trophy_stand', 10, 7, 0, { free: true });
-  placeFurniture(s, 'lounge_sofa', 7, 9, 2, { free: true });
-  placeFurniture(s, 'phone_booth', 9, 10, 0, { free: true });
+  placeFurniture(s, 'lounge_sofa', 7, 9, 1, { free: true });
+  placeFurniture(s, 'phone_booth', 10, 9, 0, { free: true });
   placeFurniture(s, 'potted_plant', 10, 11, 0, { free: true });
 
   // 5. Meeting & Collab Wing (x:7..12, z:3..6)
@@ -71,10 +71,10 @@ export function buildShowcaseOffice({ admin = false } = {}) {
   placeFurniture(s, 'potted_plant', 11, 11, 0, { free: true });
   placeFurniture(s, 'floor_lamp', 14, 11, 0, { free: true });
 
-  // 7. Pantry & Coffee Lounge (x:7..9, z:12..13) — facing +Z so fronts are showcased clearly
-  placeFurniture(s, 'coffee_bar', 7, 12, 0, { free: true });
-  placeFurniture(s, 'office_fridge', 8, 12, 0, { free: true });
-  placeFurniture(s, 'small_plant', 9, 13, 0, { free: true });
+  // 7. Pantry & Coffee Lounge (x:4..6, z:12..13) — cozy alcove beside South-West outdoor coffee patio
+  placeFurniture(s, 'coffee_bar', 4, 12, 0, { free: true });
+  placeFurniture(s, 'office_fridge', 5, 12, 0, { free: true });
+  placeFurniture(s, 'small_plant', 6, 13, 0, { free: true });
 
   // 8. Starter team (6 expressive Chibi staff with staggered autonomous interactions!)
   hireStaff(s, 'ceo', { free: true, name: 'Minh Khôi', level: 2, snapToDesk: true });
