@@ -1,7 +1,8 @@
 // Automated unit & simulation tests for Third's Office (headless, zero WebGL).
 import assert from 'node:assert/strict';
 import {
-  GRID, ROOMS, FURNITURE, ROLES, countFloorTiles,
+  GRID, ROOMS, FURNITURE, ROLES, HQ_FLOORS, CITY_PROPERTIES, CITY_PROPERTY_ORDER,
+  countFloorTiles, countOwnedProperties,
 } from '../dist/office/data.js';
 import {
   createEmptyState, paintRoomRect, clearRoomCell,
@@ -9,6 +10,7 @@ import {
   hireStaff, trainStaff, boostStaff, fireStaff,
   commandStaffGoTo, commandStaffCoffee, commandStaffPresent, commandStaffServer, commandStaffChat,
   refreshAvailableContracts, acceptContract,
+  getPropertyIncome, buyOrUpgradeProperty, upgradeHqFloor,
   findPath, computeMetrics, tick, serializeState,
 } from '../dist/office/sim.js';
 import { buildShowcaseOffice, buildStartupOffice } from '../dist/office/showcase.js';
@@ -181,6 +183,91 @@ test('Chibi interactive commands (goto, coffee, present, server, chat) and Vung 
   for (const p of s.activeProjects) {
     assert.ok(Number.isFinite(p.progress.code) && Number.isFinite(p.progress.design) && Number.isFinite(p.progress.marketing), 'finite project progress');
   }
+});
+
+test('Vung Tau city properties can be bought, upgraded to Lv.3, apply synergy boosts, and unlock empire goals', () => {
+  const s = buildShowcaseOffice();
+  s.money = 1000;
+  const broke = buyOrUpgradeProperty(s, 'prop_cafe');
+  assert.equal(broke.ok, false, 'should block purchase when funds insufficient');
+
+  s.money = 90000;
+  const b1 = buyOrUpgradeProperty(s, 'prop_cafe');
+  assert.equal(b1.ok, true);
+  assert.equal(b1.level, 1);
+  assert.equal(countOwnedProperties(s), 1);
+  assert.ok(s.completedGoals.includes('g_first_property'), 'first property goal unlocks');
+
+  const baseCafeInc = getPropertyIncome(s, 'prop_cafe');
+  assert.equal(baseCafeInc, CITY_PROPERTIES.prop_cafe.incomeByLevel[1]);
+
+  // Upgrade Cafe Lv2 -> Lv3 -> max guard
+  assert.equal(buyOrUpgradeProperty(s, 'prop_cafe').level, 2);
+  assert.equal(buyOrUpgradeProperty(s, 'prop_cafe').level, 3);
+  assert.equal(buyOrUpgradeProperty(s, 'prop_cafe').ok, false, 'max Lv.3 guard');
+
+  // Buying Lighthouse applies +20% tourism boost to Cafe!
+  assert.equal(buyOrUpgradeProperty(s, 'prop_lighthouse').ok, true);
+  const boostedByLighthouse = getPropertyIncome(s, 'prop_cafe');
+  assert.equal(boostedByLighthouse, Math.round(CITY_PROPERTIES.prop_cafe.incomeByLevel[3] * 1.2));
+
+  // Buying Tower applies an additional +20% empire boost to all properties!
+  assert.equal(buyOrUpgradeProperty(s, 'prop_tower').ok, true);
+  const boostedByBoth = getPropertyIncome(s, 'prop_cafe');
+  assert.equal(boostedByBoth, Math.round(CITY_PROPERTIES.prop_cafe.incomeByLevel[3] * 1.2 * 1.2));
+
+  // Buy 4th property (Tech Lab) -> unlocks g_empire_4 and adds workBonus + regenBonus + contractBonus!
+  assert.equal(buyOrUpgradeProperty(s, 'prop_cowork').ok, true);
+  assert.equal(countOwnedProperties(s), 4);
+  assert.ok(s.completedGoals.includes('g_empire_4'), '4-property empire goal unlocks');
+
+  const m = computeMetrics(s);
+  assert.equal(m.ownedProperties, 4);
+  assert.ok(m.propertyIncome > 3000, `expected strong property income, got ${m.propertyIncome}`);
+  assert.equal(m.totalMrr, m.studioMrr + m.propertyIncome);
+  assert.ok(m.empireWorkBonus > 0 && m.empireRegenBonus > 0 && m.contractBonus > 0);
+});
+
+test('Multi-floor HQ upgrades (1 -> 2 -> 3) boost work speed, MRR, goals, and serialize cleanly', () => {
+  const s = buildShowcaseOffice();
+  assert.equal(s.hqFloors, 1);
+  const m1 = computeMetrics(s);
+
+  s.money = 1000;
+  assert.equal(upgradeHqFloor(s).ok, false, 'insufficient funds for Floor 2');
+
+  s.money = 30000;
+  const u2 = upgradeHqFloor(s);
+  assert.equal(u2.ok, true);
+  assert.equal(s.hqFloors, 2);
+  assert.ok(s.completedGoals.includes('g_hq_floor2'), 'HQ Floor 2 goal unlocks');
+
+  const m2 = computeMetrics(s);
+  assert.equal(m2.hqLevel, 2);
+  assert.ok(m2.empireWorkBonus >= HQ_FLOORS[2].workBonus);
+  assert.ok(m2.studioMrr > m1.studioMrr, 'Floor 2 increases studio MRR');
+
+  const u3 = upgradeHqFloor(s);
+  assert.equal(u3.ok, true);
+  assert.equal(s.hqFloors, 3);
+  assert.equal(upgradeHqFloor(s).ok, false, 'max 3 floors guard');
+
+  // Verify serialization keeps hqFloors and properties
+  buyOrUpgradeProperty(s, 'prop_beachbar');
+  const parsed = JSON.parse(serializeState(s));
+  assert.equal(parsed.hqFloors, 3);
+  assert.equal(parsed.properties.prop_beachbar, 1);
+
+  // Sandbox free upgrades (zero cost spent; goal rewards still pay out cleanly!)
+  const sb = buildStartupOffice({ admin: true });
+  sb.money = 0;
+  const sbHq = upgradeHqFloor(sb);
+  assert.equal(sbHq.ok, true);
+  assert.equal(sbHq.cost, 0);
+  const sbProp = buyOrUpgradeProperty(sb, CITY_PROPERTY_ORDER[0]);
+  assert.equal(sbProp.ok, true);
+  assert.equal(sbProp.cost, 0);
+  assert.equal(sb.stats.totalSpent, 0);
 });
 
 console.log(`All ${passed} Third’s Office simulation tests passed!`);

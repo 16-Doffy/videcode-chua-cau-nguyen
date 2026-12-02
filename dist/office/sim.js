@@ -1,7 +1,8 @@
 // Third's Office — Pure headless simulation engine (Zero Three.js dependency).
 import {
   GRID, ROOMS, FURNITURE, ROLES, STAFF_NAMES, CONTRACTS, COMPANY_TIERS, GOALS,
-  countFloorTiles, countRoomTypes, avgMorale,
+  HQ_FLOORS, CITY_PROPERTIES, CITY_PROPERTY_ORDER,
+  countFloorTiles, countRoomTypes, countOwnedProperties, avgMorale,
 } from './data.js';
 
 export const SAVE_KEY = 'thirds_office_v1';
@@ -47,6 +48,8 @@ export function createEmptyState({ admin = false, companyName = 'Third’s Studi
     speed: 1,
     admin,
     lighting: 'day', // 'day' | 'sunset' | 'night'
+    hqFloors: 1,     // 1..3 architectural stories of Third's Studio HQ
+    properties: {},  // { [propId]: level (1..3) } owned Vung Tau city real estate
     nextId: 1,
     grid: new Array(GRID.SIZE * GRID.SIZE).fill(null),
     furniture: [],
@@ -69,6 +72,7 @@ export function createEmptyState({ admin = false, companyName = 'Third’s Studi
     toasts: [],
     popups: [],
     dirtyWorld: true,
+    dirtyCity: true,
   };
 }
 
@@ -137,8 +141,44 @@ export function computeMetrics(state) {
   const morale = avgMorale(state);
   const serverBonus = Math.min(0.6, serverCount * 0.15);
   const ceoBonus = hasCeo ? 0.14 : 0;
-  const contractBonus = (roomTypes >= 1 && state.grid.includes('ceo') ? 0.2 : 0) + (hasReception ? 0.1 : 0);
-  const totalMrr = Math.round(state.mrr + passiveMrr + salesPassive);
+
+  // Vung Tau City Business Empire & Multi-Floor HQ synergy metrics
+  const hqLevel = Math.max(1, Math.min(3, state.hqFloors || 1));
+  const hqDef = HQ_FLOORS[hqLevel] || HQ_FLOORS[1];
+  const props = state.properties || {};
+  const hasLighthouse = (props.prop_lighthouse || 0) >= 1;
+  const hasTower = (props.prop_tower || 0) >= 1;
+  const tourismMult = hasLighthouse ? 1.2 : 1.0;
+  const empireMult = hasTower ? 1.2 : 1.0;
+
+  let propertyIncome = 0;
+  let empireWorkBonus = hqDef.workBonus || 0;
+  let empireContractBonus = 0;
+  let empireRegenBonus = 0;
+  let empireVisitorTipBonus = 0;
+  let ownedProperties = 0;
+
+  for (const id of CITY_PROPERTY_ORDER) {
+    const lvl = props[id] || 0;
+    if (lvl <= 0) continue;
+    const pdef = CITY_PROPERTIES[id];
+    if (!pdef) continue;
+    ownedProperties++;
+    const baseInc = pdef.incomeByLevel[Math.min(lvl, 3)] || 0;
+    const isTourism = ['prop_beachbar', 'prop_cafe', 'prop_villa', 'prop_hotel'].includes(id);
+    propertyIncome += Math.round(baseInc * (isTourism ? tourismMult : 1) * empireMult);
+    const scale = 1 + (lvl - 1) * 0.35;
+    if (pdef.buff?.workBonus) empireWorkBonus += pdef.buff.workBonus * scale;
+    if (pdef.buff?.contractBonus) empireContractBonus += pdef.buff.contractBonus * scale;
+    if (pdef.buff?.regen) empireRegenBonus += pdef.buff.regen * scale;
+    if (pdef.buff?.visitorTip) empireVisitorTipBonus += pdef.buff.visitorTip * scale;
+  }
+
+  const contractBonus = (roomTypes >= 1 && state.grid.includes('ceo') ? 0.2 : 0)
+    + (hasReception ? 0.1 : 0)
+    + empireContractBonus;
+  const studioMrr = Math.round((state.mrr + passiveMrr + salesPassive) * (1 + (hqDef.mrrBonus || 0)));
+  const totalMrr = studioMrr + propertyIncome;
   const totalDailyExpenses = dailySalaries + dailyUpkeep + Math.round(floorTiles * 0.6);
 
   // Star rating 1..5
@@ -155,6 +195,13 @@ export function computeMetrics(state) {
     serverBonus,
     ceoBonus,
     contractBonus,
+    empireWorkBonus,
+    empireRegenBonus,
+    empireVisitorTipBonus,
+    hqLevel,
+    ownedProperties,
+    propertyIncome,
+    studioMrr,
     roomBoosts,
     dailySalaries,
     dailyUpkeep,
@@ -169,6 +216,71 @@ export function computeMetrics(state) {
     stars,
     tier: getCompanyTier(state),
   };
+}
+
+// --- Vung Tau City Business Empire & Multi-Floor HQ Actions ---
+
+export function getPropertyIncome(state, propId, levelOverride = null) {
+  const pdef = CITY_PROPERTIES[propId];
+  if (!pdef) return 0;
+  const lvl = levelOverride !== null ? levelOverride : ((state.properties || {})[propId] || 0);
+  if (lvl <= 0) return 0;
+  const props = state.properties || {};
+  const isTourism = ['prop_beachbar', 'prop_cafe', 'prop_villa', 'prop_hotel'].includes(propId);
+  const tourismMult = (props.prop_lighthouse || 0) >= 1 ? 1.2 : 1.0;
+  const empireMult = (props.prop_tower || 0) >= 1 ? 1.2 : 1.0;
+  return Math.round((pdef.incomeByLevel[Math.min(lvl, 3)] || 0) * (isTourism ? tourismMult : 1) * empireMult);
+}
+
+export function buyOrUpgradeProperty(state, propId) {
+  const pdef = CITY_PROPERTIES[propId];
+  if (!pdef) return { ok: false, reason: 'Không tìm thấy bất động sản' };
+  if (!state.properties) state.properties = {};
+  const cur = state.properties[propId] || 0;
+  if (cur >= 3) return { ok: false, reason: `${pdef.name} đã đạt cấp tối đa (Lv.3)` };
+
+  const rawCost = cur === 0 ? pdef.cost : pdef.upgradeCosts[cur];
+  const cost = state.admin ? 0 : rawCost;
+  if (state.money < cost) {
+    return { ok: false, reason: `Thiếu ngân sách (cần $${cost.toLocaleString()})` };
+  }
+
+  state.money -= cost;
+  state.stats.totalSpent += cost;
+  state.properties[propId] = cur + 1;
+  const repGain = cur === 0 ? pdef.repOnBuy : Math.round(pdef.repOnBuy * 0.65);
+  state.reputation += repGain;
+  state.dirtyCity = true;
+  state.dirtyWorld = true;
+
+  const newInc = getPropertyIncome(state, propId);
+  pushToast(
+    state,
+    cur === 0
+      ? `🎉 Đã mua ${pdef.name}! +$${newInc.toLocaleString()}/ngày · +${repGain} Uy tín`
+      : `⬆️ Đã nâng cấp ${pdef.name} lên Cấp ${cur + 1}! Thu $${newInc.toLocaleString()}/ngày`,
+    'good',
+  );
+  checkGoals(state);
+  return { ok: true, level: cur + 1, cost, repGain };
+}
+
+export function upgradeHqFloor(state) {
+  const cur = Math.max(1, Math.min(3, state.hqFloors || 1));
+  if (cur >= 3) return { ok: false, reason: 'Trụ sở chính đã đạt tối đa 3 tầng!' };
+  const next = HQ_FLOORS[cur + 1];
+  const cost = state.admin ? 0 : next.cost;
+  if (state.money < cost) {
+    return { ok: false, reason: `Thiếu ngân sách nâng tầng (cần $${cost.toLocaleString()})` };
+  }
+  state.money -= cost;
+  state.stats.totalSpent += cost;
+  state.hqFloors = cur + 1;
+  state.reputation += next.rep;
+  state.dirtyWorld = true;
+  pushToast(state, `🏗️ Đã xây xong ${next.name}! (+${next.rep} Uy tín)`, 'good');
+  checkGoals(state);
+  return { ok: true, hqFloors: state.hqFloors, cost };
 }
 
 export function previewRoomPaint(state, x0, z0, x1, z1, roomType) {
@@ -1045,7 +1157,7 @@ export function tick(state, realDt) {
       const am = state.furniture.find((f) => f.id === st.amenityId);
       const amDef = am ? FURNITURE[am.type] : null;
       const rm = getRoomAt(state, Math.round(st.x), Math.round(st.z));
-      const roomRegen = rm === 'lounge' ? 1.65 : 1.0;
+      const roomRegen = (rm === 'lounge' ? 1.65 : 1.0) * (1 + (metrics.empireRegenBonus || 0));
       const eRate = Number.isFinite(amDef?.energyRestore) ? amDef.energyRestore * 0.28 : 10;
       const mRate = Number.isFinite(amDef?.moraleRestore) ? amDef.moraleRestore * 0.25 : 7;
       if (!Number.isFinite(st.energy)) st.energy = 80;
@@ -1118,7 +1230,7 @@ export function tick(state, realDt) {
         const roomEquipBoost = (rm && metrics.roomBoosts[rm]) || 0;
         const levelMult = 1 + (st.level - 1) * 0.24;
         const moodMult = (0.45 + 0.55 * (st.energy / 100)) * (0.5 + 0.5 * (st.morale / 100));
-        const globalMult = (1 + metrics.ceoBonus + roomEquipBoost) * levelMult * moodMult;
+        const globalMult = (1 + metrics.ceoBonus + (metrics.empireWorkBonus || 0) + roomEquipBoost) * levelMult * moodMult;
 
         const baseRate = dt * 0.075 * globalMult;
         const addCode = roleDef.stats.code * baseRate * (1 + (rmBuff.code || 0) + (deskBonus.code || 0) + metrics.serverBonus);
@@ -1252,7 +1364,8 @@ function tickVisitors(state, dt) {
       v.timer -= dt;
       if (v.timer <= 0) {
         const hasRec = state.staff.some((s) => s.role === 'reception');
-        const tip = hasRec ? 220 : 120;
+        const tipBonus = 1 + (computeMetrics(state).empireVisitorTipBonus || 0);
+        const tip = Math.round((hasRec ? 220 : 120) * tipBonus);
         const rep = hasRec ? 3 : 1;
         state.money += tip;
         state.reputation += rep;
@@ -1346,6 +1459,8 @@ export function loadState() {
     parsed.toasts = [];
     parsed.popups = [];
     if (!Array.isArray(parsed.visitors)) parsed.visitors = [];
+    if (!Number.isFinite(parsed.hqFloors) || parsed.hqFloors < 1) parsed.hqFloors = 1;
+    if (!parsed.properties || typeof parsed.properties !== 'object') parsed.properties = {};
     for (const st of (parsed.staff || [])) {
       if (!Number.isFinite(st.energy)) st.energy = 85;
       if (!Number.isFinite(st.morale)) st.morale = 85;
@@ -1358,6 +1473,7 @@ export function loadState() {
       }
     }
     parsed.dirtyWorld = true;
+    parsed.dirtyCity = true;
     return parsed;
   } catch {
     return null;

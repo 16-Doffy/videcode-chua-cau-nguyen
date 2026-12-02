@@ -1,8 +1,9 @@
 // Third's Office — Studio Glass UI controller (drawers, inspector, HUD, charts, toasts).
 import {
   GRID, ROOMS, ROOM_ORDER, FURNITURE, FURNITURE_CATS, ROLES, ROLE_ORDER, GOALS,
+  HQ_FLOORS, CITY_PROPERTIES, CITY_PROPERTY_ORDER,
 } from './data.js';
-import { computeMetrics, getRoomAt } from './sim.js';
+import { computeMetrics, getRoomAt, getPropertyIncome } from './sim.js';
 
 function esc(str) {
   return String(str ?? '')
@@ -226,6 +227,35 @@ export class OfficeUI {
       if (focusStaffBtn) {
         this.setInspected({ kind: 'staff', id: focusStaffBtn.dataset.inspectStaff });
         this.h.onFocusStaff(focusStaffBtn.dataset.inspectStaff);
+        return;
+      }
+
+      if (e.target.closest('[data-upgrade-hq]')) {
+        this.h.onUpgradeHq();
+        this.renderDrawer(true);
+        return;
+      }
+
+      if (e.target.closest('[data-enter-hq]')) {
+        this.h.onEnterHq();
+        return;
+      }
+
+      if (e.target.closest('[data-open-city-view]')) {
+        this.h.onFocusCityView();
+        return;
+      }
+
+      const focusPropBtn = e.target.closest('[data-focus-prop]');
+      if (focusPropBtn) {
+        this.h.onFocusProperty(focusPropBtn.dataset.focusProp);
+        return;
+      }
+
+      const buyPropBtn = e.target.closest('[data-buy-prop]');
+      if (buyPropBtn) {
+        this.h.onBuyProperty(buyPropBtn.dataset.buyProp);
+        this.renderDrawer(true);
       }
     });
 
@@ -261,6 +291,21 @@ export class OfficeUI {
       if (delFurn) {
         this.h.onRemoveFurniture(delFurn.dataset.delFurn);
         this.setInspected(null);
+        return;
+      }
+      const buyProp = e.target.closest('[data-buy-prop]');
+      if (buyProp) {
+        this.h.onBuyProperty(buyProp.dataset.buyProp);
+        this.renderInspector();
+        if (this.activeDrawer === 'city') this.renderDrawer(true);
+        return;
+      }
+      if (e.target.closest('[data-open-city-drawer]')) {
+        this.openDrawer('city');
+        return;
+      }
+      if (e.target.closest('[data-enter-hq]')) {
+        this.h.onEnterHq();
       }
     });
   }
@@ -268,6 +313,8 @@ export class OfficeUI {
   openDrawer(name) {
     this.activeDrawer = name;
     this.$drawer.hidden = false;
+    // Close floating inspector when opening a bottom drawer so panels never overlap
+    if (this.inspected) this.setInspected(null);
     if (name === 'rooms') {
       this.h.onTool({ mode: 'room', roomType: this.selectedRoomType });
     } else if (name === 'furniture') {
@@ -384,7 +431,7 @@ export class OfficeUI {
 
     // Refresh live dynamic drawers gently, never wiping static tabs or scroll position
     const isDynamicDrawer = this.activeDrawer && (
-      ['contracts', 'finance', 'goals'].includes(this.activeDrawer) ||
+      ['city', 'contracts', 'finance', 'goals'].includes(this.activeDrawer) ||
       (this.activeDrawer === 'staff' && this.staffTab === 'team')
     );
     if (isDynamicDrawer && state.speed > 0) {
@@ -453,6 +500,10 @@ export class OfficeUI {
   }
 
   getDrawerFingerprint(s) {
+    if (this.activeDrawer === 'city') {
+      const pKey = CITY_PROPERTY_ORDER.map((id) => `${id}:${(s.properties || {})[id] || 0}`).join(',');
+      return `city:${s.hqFloors || 1}:${s.admin ? 1 : 0}:${Math.floor(s.money / 100)}:${pKey}`;
+    }
     if (this.activeDrawer === 'staff') {
       return `staff:${this.staffTab}:${s.staff.map((x) => `${x.id}:${x.level}:${x.state}:${Math.round(x.energy / 10)}:${Math.round(x.morale / 10)}:${x.deskId}`).join(',')}`;
     }
@@ -460,10 +511,12 @@ export class OfficeUI {
       return `contracts:${s.activeProjects.map((p) => `${p.uid}:${p.daysLeft}:${Math.floor(p.progress.code + p.progress.design + p.progress.marketing)}`).join(',')}:${s.availableContracts.map((c) => c.uid).join(',')}`;
     }
     if (this.activeDrawer === 'finance') {
-      return `finance:${s.day}:${Math.round(s.money)}:${s.history.length}:${s.staff.length}:${s.furniture.length}`;
+      const pCount = Object.values(s.properties || {}).reduce((a, b) => a + (b || 0), 0);
+      return `finance:${s.day}:${Math.round(s.money)}:${s.history.length}:${s.staff.length}:${s.furniture.length}:${s.hqFloors || 1}:${pCount}`;
     }
     if (this.activeDrawer === 'goals') {
-      return `goals:${s.completedGoals.length}:${s.stats.completedContracts}:${s.staff.length}:${Math.round(s.reputation)}:${Math.round(s.mrr)}`;
+      const pCount = Object.values(s.properties || {}).reduce((a, b) => a + (b || 0), 0);
+      return `goals:${s.completedGoals.length}:${s.stats.completedContracts}:${s.staff.length}:${Math.round(s.reputation)}:${Math.round(s.mrr)}:${s.hqFloors || 1}:${pCount}`;
     }
     return `${this.activeDrawer}:${this.furnCat}:${this.selectedRoomType}:${this.selectedFurnType}`;
   }
@@ -540,6 +593,97 @@ export class OfficeUI {
         </div>
         <div class="drawer-tabs">${tabs}</div>
         <div class="drawer-body"><div class="card-grid">${cards}</div></div>`;
+      return;
+    }
+
+    if (this.activeDrawer === 'city') {
+      const hqCur = HQ_FLOORS[m.hqLevel] || HQ_FLOORS[1];
+      const hqNext = m.hqLevel < 3 ? HQ_FLOORS[m.hqLevel + 1] : null;
+      const hqCost = hqNext ? (s.admin ? 0 : hqNext.cost) : 0;
+      const canUpHq = !!(hqNext && (s.admin || s.money >= hqCost));
+
+      const floorPills = [1, 2, 3].map((n) => (
+        `<span class="level-pill ${n <= m.hqLevel ? 'hq-on' : ''}">Tầng ${n}</span>`
+      )).join('');
+
+      const props = s.properties || {};
+      const cards = CITY_PROPERTY_ORDER.map((id) => {
+        const p = CITY_PROPERTIES[id];
+        const lvl = props[id] || 0;
+        const curInc = lvl > 0 ? getPropertyIncome(s, id, lvl) : 0;
+        const nextInc = lvl < 3 ? getPropertyIncome(s, id, lvl + 1) : curInc;
+        const rawCost = lvl === 0 ? p.cost : (lvl < 3 ? p.upgradeCosts[lvl] : 0);
+        const cost = s.admin ? 0 : rawCost;
+        const canAfford = lvl < 3 && (s.admin || s.money >= cost);
+        const lvlPills = [1, 2, 3].map((n) => (
+          `<span class="level-pill ${n <= lvl ? 'on' : ''}">Lv.${n}</span>`
+        )).join('');
+
+        let actLabel = 'Tối đa Lv.3';
+        if (lvl === 0) actLabel = `Mua (${s.admin ? 'Miễn phí' : moneyFmt(rawCost)})`;
+        else if (lvl < 3) actLabel = `Nâng Lv.${lvl + 1} (${s.admin ? 'Miễn phí' : moneyFmt(rawCost)})`;
+
+        return `
+          <div class="item-card prop-card ${lvl > 0 ? 'owned' : ''}">
+            <span class="prop-accent" style="background:${p.color}"></span>
+            <div>
+              <div class="item-top">
+                <span class="item-name">${esc(p.name)}</span>
+                <span class="chip ${lvl > 0 ? 'good' : 'warn'}">${lvl > 0 ? `+${moneyFmt(curInc)}/ngày` : esc(p.category)}</span>
+              </div>
+              <div class="prop-addr">${esc(p.address)}</div>
+              <p class="item-desc">${esc(p.desc)}</p>
+            </div>
+            <div>
+              <div class="item-meta" style="margin-bottom:6px">
+                <span class="level-pills">${lvlPills}</span>
+                <span class="chip blue">${lvl === 0 ? `Thu +${moneyFmt(nextInc)}/ngày` : (lvl < 3 ? `Lv.${lvl + 1}: +${moneyFmt(nextInc)}/ngày` : 'Hiệu suất tối đa')}</span>
+              </div>
+              <div class="item-meta" style="margin-bottom:8px">
+                <span class="chip good">${esc(p.buffText)}</span>
+              </div>
+              <div class="prop-actions">
+                <button type="button" class="btn-secondary" data-focus-prop="${id}">Xem 3D</button>
+                <button type="button" class="btn-primary" data-buy-prop="${id}" ${lvl >= 3 || !canAfford ? 'disabled' : ''}>${actLabel}</button>
+              </div>
+            </div>
+          </div>`;
+      }).join('');
+
+      this.$drawer.innerHTML = `
+        <div class="drawer-head">
+          <div>
+            <h3>Đế chế TP. Vũng Tàu (${m.ownedProperties}/${CITY_PROPERTY_ORDER.length} cơ sở · +${moneyFmt(m.propertyIncome)}/ngày)</h3>
+            <p>Nâng tầng Trụ sở chính và mua lại 7 công trình biểu tượng quanh phố biển để tăng dòng tiền &amp; buff toàn công ty.</p>
+          </div>
+          <button type="button" class="drawer-close" aria-label="Đóng">${CLOSE_SVG}</button>
+        </div>
+        <div class="drawer-body">
+          <div class="hq-hero">
+            <div class="hq-hero-info">
+              <div class="hq-hero-title">
+                <span>Trụ sở chính · ${esc(hqCur.name)}</span>
+                <span class="level-pills">${floorPills}</span>
+              </div>
+              <p class="hq-hero-desc">${esc(hqNext ? `Kế tiếp: ${hqNext.name} — ${hqNext.desc}` : hqCur.desc)}</p>
+              <div class="item-meta">
+                <span class="chip blue">+${Math.round((hqCur.workBonus || 0) * 100)}% tốc độ dự án</span>
+                <span class="chip good">+${Math.round((hqCur.mrrBonus || 0) * 100)}% MRR Studio</span>
+                ${hqNext ? `<span class="chip warn">Nâng tầng thưởng +${hqNext.rep} Uy tín</span>` : '<span class="chip good">Cao ốc biểu tượng 3 tầng</span>'}
+              </div>
+            </div>
+            <div class="hq-hero-actions">
+              ${hqNext
+                ? `<button type="button" class="btn-primary" data-upgrade-hq="1" ${canUpHq ? '' : 'disabled'}>Xây Tầng ${m.hqLevel + 1} (${s.admin ? 'Miễn phí' : moneyFmt(hqNext.cost)})</button>`
+                : '<span class="chip good" style="text-align:center;padding:7px 10px">Trụ sở đã đạt 3 tầng tối đa</span>'}
+              <div class="hq-hero-subbtns">
+                <button type="button" class="btn-secondary" data-open-city-view="1">Toàn cảnh 3D</button>
+                <button type="button" class="btn-secondary" data-enter-hq="1">Vào nội thất</button>
+              </div>
+            </div>
+          </div>
+          <div class="card-grid">${cards}</div>
+        </div>`;
       return;
     }
 
@@ -696,12 +840,14 @@ export class OfficeUI {
         </div>
         <div class="drawer-body">
           <div class="fin-grid">
-            <div class="fin-box"><small>Thu nhập định kỳ / ngày</small><b style="color:#15803d">+${moneyFmt(m.totalMrr)}</b></div>
+            <div class="fin-box"><small>MRR Studio &amp; Server / ngày</small><b style="color:#15803d">+${moneyFmt(m.studioMrr)}</b></div>
+            <div class="fin-box"><small>Thu BĐS Vũng Tàu / ngày</small><b style="color:#0284c7">+${moneyFmt(m.propertyIncome)}</b></div>
             <div class="fin-box"><small>Lương nhân sự / ngày</small><b style="color:#dc2626">-${moneyFmt(m.dailySalaries)}</b></div>
             <div class="fin-box"><small>Bảo trì &amp; điện / ngày</small><b style="color:#b45309">-${moneyFmt(m.totalDailyExpenses - m.dailySalaries)}</b></div>
             <div class="fin-box"><small>Lợi nhuận ròng / ngày</small><b style="color:${m.netDaily >= 0 ? '#15803d' : '#dc2626'}">${m.netDaily >= 0 ? '+' : ''}${moneyFmt(m.netDaily)}</b></div>
+            <div class="fin-box"><small>Trụ sở · BĐS Vũng Tàu</small><b>Tầng ${m.hqLevel}/3 · ${m.ownedProperties}/${CITY_PROPERTY_ORDER.length}</b></div>
             <div class="fin-box"><small>Tiện nghi · Uy tín nội thất</small><b>${m.comfort} · ${m.prestige}</b></div>
-            <div class="fin-box"><small>Buff Server · Buff CEO</small><b>+${Math.round(m.serverBonus * 100)}% · +${Math.round(m.ceoBonus * 100)}%</b></div>
+            <div class="fin-box"><small>Buff tiến độ · Hợp đồng</small><b>+${Math.round((m.serverBonus + m.ceoBonus + m.empireWorkBonus) * 100)}% · +${Math.round(m.contractBonus * 100)}%</b></div>
           </div>
           <div class="fin-chart-wrap">
             <h4>Thu (xanh) vs Chi (cam) theo ngày</h4>
@@ -822,6 +968,64 @@ export class OfficeUI {
         </div>
         <div class="insp-actions">
           <button type="button" class="btn-danger" data-del-furn="${f.id}">Dỡ bỏ (hoàn ${moneyFmt(refund)})</button>
+        </div>`;
+      return;
+    }
+
+    if (this.inspected.kind === 'property') {
+      const p = CITY_PROPERTIES[this.inspected.id];
+      if (!p) { this.$inspector.hidden = true; this._inspKey = null; return; }
+      const lvl = (s.properties || {})[p.id] || 0;
+      const curInc = lvl > 0 ? getPropertyIncome(s, p.id, lvl) : 0;
+      const nextInc = lvl < 3 ? getPropertyIncome(s, p.id, lvl + 1) : curInc;
+      const rawCost = lvl === 0 ? p.cost : (lvl < 3 ? p.upgradeCosts[lvl] : 0);
+      const cost = s.admin ? 0 : rawCost;
+      const canAfford = lvl < 3 && (s.admin || s.money >= cost);
+      const ikey = `p:${p.id}:${lvl}:${curInc}:${nextInc}:${canAfford ? 1 : 0}:${s.admin ? 1 : 0}`;
+      if (ikey === this._inspKey) return;
+      this._inspKey = ikey;
+
+      const lvlPills = [1, 2, 3].map((n) => (
+        `<span class="level-pill ${n <= lvl ? 'on' : ''}">Lv.${n}</span>`
+      )).join('');
+      let actLabel = 'Đã đạt cấp tối đa Lv.3';
+      if (lvl === 0) actLabel = `Mua cơ sở (${s.admin ? 'Miễn phí' : moneyFmt(rawCost)})`;
+      else if (lvl < 3) actLabel = `Nâng lên Lv.${lvl + 1} (${s.admin ? 'Miễn phí' : moneyFmt(rawCost)})`;
+
+      this.$inspector.hidden = false;
+      this.$inspector.innerHTML = `
+        <div class="insp-head">
+          <div>
+            <h4>${esc(p.name)}</h4>
+            <div class="insp-sub"><span class="role-dot" style="display:inline-block;background:${p.color};margin-right:5px"></span>${esc(p.category)} · ${esc(p.address)}</div>
+          </div>
+          <button type="button" class="drawer-close" aria-label="Đóng">${CLOSE_SVG}</button>
+        </div>
+        <div class="item-meta" style="margin-bottom:8px">
+          <span class="level-pills">${lvlPills}</span>
+          <span class="chip ${lvl > 0 ? 'good' : 'warn'}">${lvl > 0 ? 'Đã sở hữu' : 'Đang rao bán'}</span>
+        </div>
+        <p class="item-desc">${esc(p.desc)}</p>
+        <div class="insp-income-box">
+          <div class="insp-stat">
+            <small>Thu nhập hiện tại</small>
+            <b style="color:${lvl > 0 ? '#15803d' : '#64748b'}">${lvl > 0 ? `+${moneyFmt(curInc)}/ngày` : '$0/ngày'}</b>
+          </div>
+          <div class="insp-stat">
+            <small>${lvl < 3 ? `Sau khi nâng Lv.${lvl + 1}` : 'Hiệu suất tối đa'}</small>
+            <b style="color:#0284c7">+${moneyFmt(nextInc)}/ngày</b>
+          </div>
+        </div>
+        <div class="item-meta">
+          <span class="chip good">${esc(p.buffText)}</span>
+          <span class="chip warn">+${lvl === 0 ? p.repOnBuy : Math.round(p.repOnBuy * 0.65)} Uy tín khi ${lvl === 0 ? 'mua' : 'nâng'}</span>
+        </div>
+        <div class="insp-actions" style="flex-direction:column;align-items:stretch">
+          <button type="button" class="btn-primary" data-buy-prop="${p.id}" ${lvl >= 3 || !canAfford ? 'disabled' : ''}>${actLabel}</button>
+          <div style="display:flex;gap:6px">
+            <button type="button" class="btn-secondary" style="flex:1" data-open-city-drawer="1">Danh sách Phố</button>
+            <button type="button" class="btn-secondary" style="flex:1" data-enter-hq="1">Về Trụ sở HQ</button>
+          </div>
         </div>`;
     }
   }

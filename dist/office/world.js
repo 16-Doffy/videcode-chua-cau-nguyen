@@ -1,9 +1,9 @@
 // Third's Office — 3D Isometric Architectural HQ, Dynamic Corporate Campus & Vung Tau World Renderer (Three.js).
 import * as THREE from '../vendor/three.module.min.js';
 import { OrbitControls } from '../zoo/vendor/OrbitControls.js';
-import { GRID, ROOMS, FURNITURE, ROLES } from './data.js';
+import { GRID, ROOMS, FURNITURE, ROLES, CITY_PROPERTIES, CITY_PROPERTY_ORDER } from './data.js';
 import {
-  tileIndex, inBounds, furnitureFootprint, canPlaceFurniture, previewRoomPaint, findFurnitureAt, findMainEntrance,
+  tileIndex, inBounds, furnitureFootprint, canPlaceFurniture, previewRoomPaint, findFurnitureAt, findMainEntrance, getPropertyIncome,
 } from './sim.js';
 import { preloadAllModels, createFurnitureMesh } from './models3d.js';
 import { createChibiCharacter } from './chibi.js';
@@ -143,6 +143,7 @@ export class OfficeWorld {
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color('#dbe9ef');
+    this.scene.fog = new THREE.Fog('#dbe9ef', 118, 265);
 
     // Orthographic Isometric Camera
     this.frustum = 20.5;
@@ -171,14 +172,18 @@ export class OfficeWorld {
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.08;
-    this.controls.minZoom = 0.24;
+    this.controls.minZoom = 0.28;
     this.controls.maxZoom = 2.6;
     this.controls.minPolarAngle = 0.42;
-    this.controls.maxPolarAngle = Math.PI / 2.22;
+    this.controls.maxPolarAngle = Math.PI / 2.52;
     this.controls.screenSpacePanning = true;
     this.cutawayMode = true;
     this.userCutawayPref = true;
+    this.manualCutawayOverride = false;
+    this.lastZoomZone = 'close'; // 'close' | 'far'
     this.lightingMode = 'day';
+    this.selectedPropertyId = null;
+    this.propertyPinEls = new Map();
     this.resetCamera(false);
 
     // Lighting rig & Vung Tau coastal city surround
@@ -352,6 +357,7 @@ export class OfficeWorld {
     if (this.vungTau) this.vungTau.setLightingMode(this.lightingMode);
     if (this.lightingMode === 'sunset') {
       this.scene.background.set('#e5c3ad');
+      if (this.scene.fog) this.scene.fog.color.set('#e5c3ad');
       this.sun.color.set('#ffb877');
       this.sun.intensity = 2.0;
       this.sun.position.set(36, 24, 30);
@@ -361,6 +367,7 @@ export class OfficeWorld {
       this.fill.intensity = 0.45;
     } else if (this.lightingMode === 'night') {
       this.scene.background.set('#141c2c');
+      if (this.scene.fog) this.scene.fog.color.set('#141c2c');
       this.sun.color.set('#7ca2dc');
       this.sun.intensity = 0.72;
       this.sun.position.set(-28, 38, 24);
@@ -370,6 +377,7 @@ export class OfficeWorld {
       this.fill.intensity = 0.25;
     } else {
       this.scene.background.set('#dbe9ef');
+      if (this.scene.fog) this.scene.fog.color.set('#dbe9ef');
       this.sun.color.set('#fff6e5');
       this.sun.intensity = 2.08;
       this.sun.position.set(32, 48, 28);
@@ -389,8 +397,12 @@ export class OfficeWorld {
   resetCamera(animate = true) {
     this.cameraAngleStep = 0;
     this.isCityOverview = false;
+    this.manualCutawayOverride = false;
+    this.lastZoomZone = 'close';
     this.cutawayMode = this.userCutawayPref;
     this.syncCutawayButton();
+    const cityBtn = document.getElementById('cam-city');
+    if (cityBtn) cityBtn.setAttribute('aria-pressed', 'false');
     this.controls.target.set(-0.5, 0.35, 0.8);
     this.applyIsoAngle(0, 0.78);
     if (this.lastState) this.rebuildFloorsAndWalls(this.lastState);
@@ -401,13 +413,55 @@ export class OfficeWorld {
   focusCityView() {
     this.cameraAngleStep = 0;
     this.isCityOverview = true;
+    this.manualCutawayOverride = false;
+    this.lastZoomZone = 'far';
     // Show complete modern coastal HQ building + rooftop in Vung Tau city panorama (framing Lighthouse + Skyline!)
     this.cutawayMode = false;
     this.syncCutawayButton();
-    this.controls.target.set(-4.5, 0.8, 5.0);
-    this.applyIsoAngle(0, 0.305);
+    const cityBtn = document.getElementById('cam-city');
+    if (cityBtn) cityBtn.setAttribute('aria-pressed', 'true');
+    this.controls.target.set(-4.0, 1.2, 2.0);
+    this.applyIsoAngle(0, 0.28);
     if (this.lastState) this.rebuildFloorsAndWalls(this.lastState);
     this.syncCampusGlow();
+  }
+
+  focusProperty(propId) {
+    const pdef = CITY_PROPERTIES[propId];
+    if (!pdef) return;
+    this.cameraAngleStep = 0;
+    this.isCityOverview = true;
+    this.manualCutawayOverride = false;
+    this.lastZoomZone = 'far';
+    this.cutawayMode = false;
+    this.syncCutawayButton();
+    const cityBtn = document.getElementById('cam-city');
+    if (cityBtn) cityBtn.setAttribute('aria-pressed', 'true');
+    this.controls.target.set(pdef.x, 1.4, pdef.z);
+    this.applyIsoAngle(0, pdef.focusDist || 0.48);
+    if (this.lastState) this.rebuildFloorsAndWalls(this.lastState);
+    this.syncCampusGlow();
+  }
+
+  updateAutoRoofByZoom() {
+    if (!this.lastState) return;
+    const z = this.camera.zoom;
+    const zone = z < 0.54 ? 'far' : (z >= 0.58 ? 'close' : this.lastZoomZone);
+    if (zone === this.lastZoomZone) return;
+    this.lastZoomZone = zone;
+    this.manualCutawayOverride = false;
+
+    const wantCutaway = zone === 'close' ? this.userCutawayPref : false;
+    this.isCityOverview = zone === 'far';
+    const cityBtn = document.getElementById('cam-city');
+    if (cityBtn) cityBtn.setAttribute('aria-pressed', String(this.isCityOverview));
+
+    if (wantCutaway !== this.cutawayMode) {
+      this.cutawayMode = wantCutaway;
+      this.syncCutawayButton();
+      this.rebuildFloorsAndWalls(this.lastState);
+      this.syncCampusGlow();
+    }
   }
 
   toggleCityView() {
@@ -458,10 +512,11 @@ export class OfficeWorld {
     return this.tool.rot;
   }
 
-  setSelection({ staffId = null, furnId = null } = {}) {
+  setSelection({ staffId = null, furnId = null, propertyId = null } = {}) {
     this.selectedStaffId = staffId;
     this.selectedFurnId = furnId;
-    if (!staffId && !furnId) this.selectRing.visible = false;
+    this.selectedPropertyId = propertyId;
+    if (!staffId && !furnId && !propertyId) this.selectRing.visible = false;
   }
 
   // --- Rebuild World Architecture, Dynamic Corporate Campus & Rooftop ---
@@ -474,6 +529,10 @@ export class OfficeWorld {
     this.rebuildFloorsAndWalls(state);
     this.rebuildCampusGrounds(state);
     this.rebuildFurniture(state);
+    if (this.vungTau && (state.dirtyCity || state.dirtyWorld)) {
+      this.vungTau.syncOwnedProperties(state);
+      state.dirtyCity = false;
+    }
     this.syncCampusGlow();
     state.dirtyWorld = false;
   }
@@ -902,95 +961,212 @@ export class OfficeWorld {
   }
 
   buildArchitecturalRoof(state, allBuilt, entrance) {
-    const roofY = EXT_WALL_H + 0.04;
-    const deckGeo = new THREE.BoxGeometry(T + 0.02, 0.14, T + 0.02);
+    const floors = Math.max(1, Math.min(3, state.hqFloors || 1));
+    const storyH = EXT_WALL_H;
+    const deckGeo = new THREE.BoxGeometry(T + 0.02, 0.16, T + 0.02);
     const dummy = new THREE.Object3D();
 
-    // Identify reception skylight tiles so we punch an architectural glass atrium over the hub!
-    const skylightTiles = new Set();
-    const recCells = allBuilt.filter((c) => c.rm === 'reception');
-    if (recCells.length >= 4) {
-      let minX = 99; let maxX = -1; let minZ = 99; let maxZ = -1;
-      for (const c of recCells) {
-        minX = Math.min(minX, c.x); maxX = Math.max(maxX, c.x);
-        minZ = Math.min(minZ, c.z); maxZ = Math.max(maxZ, c.z);
+    // Helper: extrude a full modern architectural story over a given cell set between baseY and baseY + storyH
+    const buildUpperStory = (cells, baseY, isPenthouse = false) => {
+      const cellSet = new Set(cells.map((c) => tileIndex(c.x, c.z)));
+      // Floor slab spandrel band
+      const slabInst = new THREE.InstancedMesh(deckGeo, this.extStuccoMat, cells.length);
+      slabInst.receiveShadow = true;
+      slabInst.castShadow = true;
+      cells.forEach((c, i) => {
+        const w = gridToWorld(c.x, c.z);
+        dummy.position.set(w.x, baseY + 0.06, w.z);
+        dummy.updateMatrix();
+        slabInst.setMatrixAt(i, dummy.matrix);
+      });
+      this.roofGroup.add(slabInst);
+
+      // Exterior panoramic glass curtain walls around this upper story's perimeter
+      const dirs = [
+        { dx: 0, dz: -1, edge: 'N', ox: 0, oz: -T / 2, rot: Math.PI },
+        { dx: 0, dz: 1, edge: 'S', ox: 0, oz: T / 2, rot: 0 },
+        { dx: -1, dz: 0, edge: 'W', ox: -T / 2, oz: 0, rot: -Math.PI / 2 },
+        { dx: 1, dz: 0, edge: 'E', ox: T / 2, oz: 0, rot: Math.PI / 2 },
+      ];
+      const len = T + 0.06;
+      const thick = 0.22;
+      for (const c of cells) {
+        const w = gridToWorld(c.x, c.z);
+        for (const d of dirs) {
+          const nx = c.x + d.dx;
+          const nz = c.z + d.dz;
+          if (inBounds(nx, nz) && cellSet.has(tileIndex(nx, nz))) continue;
+          const wg = new THREE.Group();
+          wg.position.set(w.x + d.ox, baseY, w.z + d.oz);
+          wg.rotation.y = d.rot;
+
+          const spandrel = new THREE.Mesh(new THREE.BoxGeometry(len, 0.50, thick), this.extStuccoMat);
+          spandrel.position.set(0, 0.28, 0);
+          spandrel.castShadow = true;
+          wg.add(spandrel);
+
+          const sill = new THREE.Mesh(new THREE.BoxGeometry(len, 0.08, thick + 0.02), this.extDarkFrameMat);
+          sill.position.set(0, 0.56, 0);
+          wg.add(sill);
+
+          for (const mx of [-T / 2, 0, T / 2]) {
+            const mull = new THREE.Mesh(new THREE.BoxGeometry(mx === 0 ? 0.06 : 0.12, storyH, thick + 0.02), this.extDarkFrameMat);
+            mull.position.set(mx, storyH / 2, 0);
+            wg.add(mull);
+          }
+
+          const pane = new THREE.Mesh(new THREE.BoxGeometry(T - 0.1, storyH - 0.72, 0.05), this.extGlassMat);
+          pane.position.set(0, 0.58 + (storyH - 0.72) / 2, 0);
+          wg.add(pane);
+
+          const louver = new THREE.Mesh(
+            new THREE.BoxGeometry(len, 0.07, 0.34),
+            isPenthouse ? this.extDarkFrameMat : this.wallWoodMat,
+          );
+          louver.position.set(0, storyH - 0.30, 0.19);
+          wg.add(louver);
+
+          const crown = new THREE.Mesh(new THREE.BoxGeometry(len + 0.04, 0.22, thick + 0.08), this.extStuccoMat);
+          crown.position.set(0, storyH - 0.08, 0.02);
+          wg.add(crown);
+
+          this.roofGroup.add(wg);
+        }
       }
-      const cx = Math.floor((minX + maxX) / 2);
-      const cz = Math.floor((minZ + maxZ) / 2);
-      for (let dz = 0; dz <= 1; dz++) {
-        for (let dx = 0; dx <= 1; dx++) {
-          if (state.grid[tileIndex(cx + dx, cz + dz)] === 'reception') {
-            skylightTiles.add(tileIndex(cx + dx, cz + dz));
+    };
+
+    const buildFlatParapetRoof = (cells, roofY, withSkylight = false) => {
+      const cellSet = new Set(cells.map((c) => tileIndex(c.x, c.z)));
+      const skylightTiles = new Set();
+      if (withSkylight) {
+        const recCells = cells.filter((c) => c.rm === 'reception');
+        if (recCells.length >= 4) {
+          let minX = 99; let maxX = -1; let minZ = 99; let maxZ = -1;
+          for (const c of recCells) {
+            minX = Math.min(minX, c.x); maxX = Math.max(maxX, c.x);
+            minZ = Math.min(minZ, c.z); maxZ = Math.max(maxZ, c.z);
+          }
+          const cx = Math.floor((minX + maxX) / 2);
+          const cz = Math.floor((minZ + maxZ) / 2);
+          for (let dz = 0; dz <= 1; dz++) {
+            for (let dx = 0; dx <= 1; dx++) {
+              const idx = tileIndex(cx + dx, cz + dz);
+              if (cellSet.has(idx)) skylightTiles.add(idx);
+            }
           }
         }
       }
-    }
 
-    const solidRoofCells = allBuilt.filter((c) => !skylightTiles.has(tileIndex(c.x, c.z)));
-    if (solidRoofCells.length) {
-      const deckInst = new THREE.InstancedMesh(deckGeo, this.roofDeckMat, solidRoofCells.length);
-      deckInst.receiveShadow = true;
-      deckInst.castShadow = true;
-      solidRoofCells.forEach((c, i) => {
+      const solidCells = cells.filter((c) => !skylightTiles.has(tileIndex(c.x, c.z)));
+      if (solidCells.length) {
+        const deckInst = new THREE.InstancedMesh(deckGeo, this.roofDeckMat, solidCells.length);
+        deckInst.receiveShadow = true;
+        deckInst.castShadow = true;
+        solidCells.forEach((c, i) => {
+          const w = gridToWorld(c.x, c.z);
+          dummy.position.set(w.x, roofY, w.z);
+          dummy.updateMatrix();
+          deckInst.setMatrixAt(i, dummy.matrix);
+        });
+        this.roofGroup.add(deckInst);
+      }
+
+      // Perimeter parapet + dark coping cap
+      for (const c of cells) {
         const w = gridToWorld(c.x, c.z);
-        dummy.position.set(w.x, roofY, w.z);
-        dummy.updateMatrix();
-        deckInst.setMatrixAt(i, dummy.matrix);
-      });
-      this.roofGroup.add(deckInst);
+        const dirs = [
+          { dx: 0, dz: -1, ox: 0, oz: -T / 2, rot: 0 },
+          { dx: 0, dz: 1, ox: 0, oz: T / 2, rot: 0 },
+          { dx: -1, dz: 0, ox: -T / 2, oz: 0, rot: Math.PI / 2 },
+          { dx: 1, dz: 0, ox: T / 2, oz: 0, rot: Math.PI / 2 },
+        ];
+        for (const d of dirs) {
+          const nx = c.x + d.dx;
+          const nz = c.z + d.dz;
+          if (inBounds(nx, nz) && cellSet.has(tileIndex(nx, nz))) continue;
+          const para = new THREE.Mesh(new THREE.BoxGeometry(T + 0.16, 0.36, 0.24), this.extStuccoMat);
+          para.position.set(w.x + d.ox, roofY + 0.24, w.z + d.oz);
+          para.rotation.y = d.rot;
+          para.castShadow = true;
+          this.roofGroup.add(para);
+
+          const cap = new THREE.Mesh(new THREE.BoxGeometry(T + 0.18, 0.06, 0.28), this.extDarkFrameMat);
+          cap.position.set(w.x + d.ox, roofY + 0.44, w.z + d.oz);
+          cap.rotation.y = d.rot;
+          this.roofGroup.add(cap);
+        }
+      }
+
+      if (skylightTiles.size) {
+        let sx = 0; let sz = 0;
+        for (const idx of skylightTiles) {
+          const w = gridToWorld(idx % GRID.SIZE, Math.floor(idx / GRID.SIZE));
+          sx += w.x; sz += w.z;
+        }
+        sx /= skylightTiles.size; sz /= skylightTiles.size;
+        const skyW = skylightTiles.size >= 4 ? T * 2 : T;
+        const skyD = skylightTiles.size >= 4 ? T * 2 : T;
+        const frame = new THREE.Mesh(new THREE.BoxGeometry(skyW + 0.22, 0.26, skyD + 0.22), this.extDarkFrameMat);
+        frame.position.set(sx, roofY + 0.14, sz);
+        this.roofGroup.add(frame);
+
+        const glassMat = new THREE.MeshStandardMaterial({
+          color: '#bae6fd', emissive: '#fef08a', emissiveIntensity: 0.15, roughness: 0.12, metalness: 0.2, transparent: true, opacity: 0.72,
+        });
+        this.campusGlowMats.push(glassMat);
+        const pane = new THREE.Mesh(new THREE.BoxGeometry(skyW - 0.12, 0.14, skyD - 0.12), glassMat);
+        pane.position.set(sx, roofY + 0.26, sz);
+        this.roofGroup.add(pane);
+      }
+    };
+
+    // Determine stepped upper-story footprints so Floor 2 & Floor 3 look like real terraced coastal tech towers!
+    let topCells = allBuilt;
+    let topRoofY = storyH + 0.04;
+
+    if (floors >= 2) {
+      // Floor 1 deck covers wings not rising to Floor 2 (like ground-floor lounge terrace!)
+      const f2Cells = allBuilt.filter((c) => c.rm !== 'lounge');
+      const f2Set = new Set(f2Cells.map((c) => tileIndex(c.x, c.z)));
+      const f1Terrace = allBuilt.filter((c) => !f2Set.has(tileIndex(c.x, c.z)));
+      if (f1Terrace.length) buildFlatParapetRoof(f1Terrace, storyH + 0.04, false);
+
+      buildUpperStory(f2Cells.length >= 8 ? f2Cells : allBuilt, storyH, false);
+      topCells = f2Cells.length >= 8 ? f2Cells : allBuilt;
+      topRoofY = storyH * 2 + 0.04;
     }
 
-    // Raised perimeter parapet wall + crisp dark coping cap around the entire roof edge
-    for (const c of allBuilt) {
-      const w = gridToWorld(c.x, c.z);
-      const dirs = [
-        { dx: 0, dz: -1, ox: 0, oz: -T / 2, rot: 0 },
-        { dx: 0, dz: 1, ox: 0, oz: T / 2, rot: 0 },
-        { dx: -1, dz: 0, ox: -T / 2, oz: 0, rot: Math.PI / 2 },
-        { dx: 1, dz: 0, ox: T / 2, oz: 0, rot: Math.PI / 2 },
-      ];
-      for (const d of dirs) {
-        const nx = c.x + d.dx;
-        const nz = c.z + d.dz;
-        if (inBounds(nx, nz) && state.grid[tileIndex(nx, nz)]) continue;
-        const para = new THREE.Mesh(new THREE.BoxGeometry(T + 0.16, 0.36, 0.24), this.extStuccoMat);
-        para.position.set(w.x + d.ox, roofY + 0.24, w.z + d.oz);
-        para.rotation.y = d.rot;
-        para.castShadow = true;
-        this.roofGroup.add(para);
-
-        const cap = new THREE.Mesh(new THREE.BoxGeometry(T + 0.18, 0.06, 0.28), this.extDarkFrameMat);
-        cap.position.set(w.x + d.ox, roofY + 0.44, w.z + d.oz);
-        cap.rotation.y = d.rot;
-        this.roofGroup.add(cap);
+    if (floors >= 3) {
+      // Floor 3 Executive Penthouse rises cleanly over CEO + Reception + Meeting core with lush Floor 2 sky-terrace!
+      const f3Cells = topCells.filter((c) => c.rm === 'ceo' || c.rm === 'reception' || c.rm === 'meeting');
+      if (f3Cells.length >= 8) {
+        const f3Set = new Set(f3Cells.map((c) => tileIndex(c.x, c.z)));
+        const f2Terrace = topCells.filter((c) => !f3Set.has(tileIndex(c.x, c.z)));
+        if (f2Terrace.length) {
+          buildFlatParapetRoof(f2Terrace, storyH * 2 + 0.04, false);
+          // Lush sky-garden planter shrubs on the 2nd-floor terrace!
+          f2Terrace.filter((_, idx) => idx % 4 === 0).slice(0, 6).forEach((c) => {
+            const w = gridToWorld(c.x, c.z);
+            const bush = new THREE.Mesh(new THREE.DodecahedronGeometry(0.45, 1), this.hedgeMat);
+            bush.position.set(w.x, storyH * 2 + 0.45, w.z);
+            bush.castShadow = true;
+            this.roofGroup.add(bush);
+          });
+        }
+        buildUpperStory(f3Cells, storyH * 2, true);
+        topCells = f3Cells;
+        topRoofY = storyH * 3 + 0.04;
+      } else {
+        buildUpperStory(topCells, storyH * 2, true);
+        topRoofY = storyH * 3 + 0.04;
       }
     }
 
-    // Architectural Glass Skylight Atrium over Reception Hub
-    if (skylightTiles.size) {
-      let sx = 0; let sz = 0;
-      for (const idx of skylightTiles) {
-        const w = gridToWorld(idx % GRID.SIZE, Math.floor(idx / GRID.SIZE));
-        sx += w.x; sz += w.z;
-      }
-      sx /= skylightTiles.size; sz /= skylightTiles.size;
-      const skyW = skylightTiles.size >= 4 ? T * 2 : T;
-      const skyD = skylightTiles.size >= 4 ? T * 2 : T;
-      const frame = new THREE.Mesh(new THREE.BoxGeometry(skyW + 0.22, 0.26, skyD + 0.22), this.extDarkFrameMat);
-      frame.position.set(sx, roofY + 0.14, sz);
-      this.roofGroup.add(frame);
+    // Topmost roof deck + architectural glass skylight atrium
+    buildFlatParapetRoof(topCells, topRoofY, true);
 
-      const glassMat = new THREE.MeshStandardMaterial({
-        color: '#bae6fd', emissive: '#fef08a', emissiveIntensity: 0.15, roughness: 0.12, metalness: 0.2, transparent: true, opacity: 0.72,
-      });
-      this.campusGlowMats.push(glassMat);
-      const pane = new THREE.Mesh(new THREE.BoxGeometry(skyW - 0.12, 0.14, skyD - 0.12), glassMat);
-      pane.position.set(sx, roofY + 0.26, sz);
-      this.roofGroup.add(pane);
-    }
-
-    // Clean aligned 2x3 Architectural Solar Panel Array mounted on aluminum rails on Meeting/Dev roof
-    const solarZone = allBuilt.filter((c) => c.rm === 'meeting');
+    // Clean aligned 2x3 Architectural Solar Panel Array mounted on aluminum rails on topmost Meeting roof
+    const solarZone = topCells.filter((c) => c.rm === 'meeting');
     if (solarZone.length >= 6) {
       let minX = 99; let maxX = -1; let minZ = 99; let maxZ = -1;
       for (const c of solarZone) {
@@ -1003,12 +1179,12 @@ export class OfficeWorld {
       for (let row = 0; row < 2; row++) {
         const rz = centerW.z + (row - 0.5) * 1.65;
         const rail = new THREE.Mesh(new THREE.BoxGeometry(4.5, 0.08, 0.14), this.extDarkFrameMat);
-        rail.position.set(centerW.x, roofY + 0.12, rz);
+        rail.position.set(centerW.x, topRoofY + 0.12, rz);
         this.roofGroup.add(rail);
         for (let col = 0; col < 3; col++) {
           const rx = centerW.x + (col - 1) * 1.48;
           const panel = new THREE.Mesh(new THREE.BoxGeometry(1.32, 0.05, 1.1), this.solarMat);
-          panel.position.set(rx, roofY + 0.28, rz);
+          panel.position.set(rx, topRoofY + 0.28, rz);
           panel.rotation.x = 0.24;
           panel.castShadow = true;
           this.roofGroup.add(panel);
@@ -1016,32 +1192,36 @@ export class OfficeWorld {
       }
     }
 
-    // Sleek Architectural Rooftop HVAC Penthouse & Sky-Garden Planters on CEO/Sales wings
-    const ceoCell = allBuilt.find((c) => c.rm === 'ceo');
+    // Sleek Rooftop HVAC Unit on topmost CEO wing
+    const ceoCell = topCells.find((c) => c.rm === 'ceo') || topCells[0];
     if (ceoCell) {
       const w = gridToWorld(ceoCell.x + 1, ceoCell.z + 1);
       const hvac = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.85, 1.5), this.plinthGraniteMat);
-      hvac.position.set(w.x, roofY + 0.48, w.z);
+      hvac.position.set(w.x, topRoofY + 0.48, w.z);
       hvac.castShadow = true;
       this.roofGroup.add(hvac);
       for (const fx of [-0.52, 0.52]) {
         const fan = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.12, 12), this.extDarkFrameMat);
-        fan.position.set(w.x + fx, roofY + 0.92, w.z);
+        fan.position.set(w.x + fx, topRoofY + 0.92, w.z);
         this.roofGroup.add(fan);
       }
     }
 
-    // Illuminated 3D Rooftop Sign overlooking Thuy Van Boulevard & Bai Sau!
+    // Illuminated 3D Rooftop Sign mounted proudly on topmost south parapet!
     const entW = gridToWorld(entrance.x + (entrance.span - 1) * 0.5, entrance.z);
-    const roofSignTex = makeFasciaSignTexture(state.companyName || 'Third’s Studio', 'VŨNG TÀU · COASTAL TECH HQ');
+    const roofSub = floors === 3 ? 'THIRD’S TOWER · 3 TẦNG' : floors === 2 ? 'TECH HUB · 2 TẦNG' : 'VŨNG TÀU · COASTAL TECH HQ';
+    const roofSignTex = makeFasciaSignTexture(state.companyName || 'Third’s Studio', roofSub);
     const roofSignMat = new THREE.MeshStandardMaterial({
       map: roofSignTex, emissive: '#ffffff', emissiveMap: roofSignTex, emissiveIntensity: 0.28, roughness: 0.35,
     });
     this.campusGlowMats.push(roofSignMat);
-    const roofSign = new THREE.Mesh(new THREE.BoxGeometry(4.6, 1.05, 0.18), roofSignMat);
-    roofSign.position.set(entW.x, roofY + 0.96, entW.z + T / 2 - 0.16);
+    const roofSign = new THREE.Mesh(new THREE.BoxGeometry(floors >= 2 ? 5.2 : 4.6, floors >= 2 ? 1.15 : 1.05, 0.18), roofSignMat);
+    roofSign.position.set(entW.x, topRoofY + 0.98, entW.z + T / 2 - 0.16);
     roofSign.castShadow = true;
     this.roofGroup.add(roofSign);
+
+    // Mark every mesh in roofGroup so clicking the closed HQ building enters/inspects HQ cleanly!
+    this.roofGroup.traverse((o) => { o.userData.isHqBuilding = true; });
   }
 
   // --- Dynamic Landscaped Corporate Campus (auto-clears whenever player expands rooms!) ---
@@ -1533,8 +1713,15 @@ export class OfficeWorld {
       }
     }
 
-    // Update selection ring position
-    if (this.cutawayMode && this.selectedStaffId && this.staffActors.has(this.selectedStaffId)) {
+    // Update selection ring position (Chibi staff, furniture, OR selected Vung Tau city property!)
+    if (this.selectedPropertyId && CITY_PROPERTIES[this.selectedPropertyId]) {
+      const pdef = CITY_PROPERTIES[this.selectedPropertyId];
+      const ringY = pdef.id === 'prop_lighthouse' ? 0.14 : 0.09;
+      this.selectRing.position.set(pdef.x, ringY, pdef.z);
+      const baseSc = pdef.id === 'prop_lighthouse' ? 11.5 : 8.2;
+      this.selectRing.scale.setScalar(baseSc + Math.sin(timeSec * 4) * 0.35);
+      this.selectRing.visible = true;
+    } else if (this.cutawayMode && this.selectedStaffId && this.staffActors.has(this.selectedStaffId)) {
       const p = this.staffActors.get(this.selectedStaffId).group.position;
       this.selectRing.position.set(p.x, 0.05, p.z);
       this.selectRing.scale.setScalar(1 + Math.sin(timeSec * 5) * 0.06);
@@ -1684,6 +1871,22 @@ export class OfficeWorld {
     this.pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
     this.raycaster.setFromCamera(this.pointer, this.camera);
 
+    // 1. In Closed-Roof / City Mode, prioritize clicking Vung Tau city properties & the HQ building!
+    if (!this.cutawayMode) {
+      if (this.vungTau?.propertyHitGroup) {
+        const propHits = this.raycaster.intersectObjects(this.vungTau.propertyHitGroup.children, true);
+        if (propHits.length) {
+          let cur = propHits[0].object;
+          while (cur && !cur.userData.propertyId) cur = cur.parent;
+          if (cur?.userData.propertyId) return { kind: 'property', id: cur.userData.propertyId };
+        }
+      }
+      const hqHits = this.raycaster.intersectObjects(this.roofGroup.children, true);
+      if (hqHits.length) return { kind: 'hq' };
+      return null;
+    }
+
+    // 2. In Cutaway Mode: check Staff -> Furniture -> Nearby City Properties
     const staffHits = this.raycaster.intersectObjects(this.staffGroup.children, true);
     if (staffHits.length) {
       let cur = staffHits[0].object;
@@ -1697,7 +1900,109 @@ export class OfficeWorld {
       while (cur && !cur.userData.furnId) cur = cur.parent;
       if (cur?.userData.furnId) return { kind: 'furniture', id: cur.userData.furnId };
     }
+
+    if (this.vungTau?.propertyHitGroup) {
+      const propHits = this.raycaster.intersectObjects(this.vungTau.propertyHitGroup.children, true);
+      if (propHits.length) {
+        let cur = propHits[0].object;
+        while (cur && !cur.userData.propertyId) cur = cur.parent;
+        if (cur?.userData.propertyId) return { kind: 'property', id: cur.userData.propertyId };
+      }
+    }
     return null;
+  }
+
+  syncPropertyPins(state) {
+    if (!this.vungTau?.propertyAnchors) return;
+    const showPins = this.camera.zoom < 0.72 && this.tool.mode === 'select';
+    const cw = this.container.clientWidth;
+    const ch = this.container.clientHeight;
+    const activeIds = new Set();
+
+    if (showPins) {
+      const props = state.properties || {};
+      // Render clickable floating pills above all 7 Vung Tau properties
+      for (const id of CITY_PROPERTY_ORDER) {
+        const pdef = CITY_PROPERTIES[id];
+        const anchor = this.vungTau.propertyAnchors.get(id);
+        if (!pdef || !anchor) continue;
+        const p = new THREE.Vector3(anchor.x, anchor.y + (id === 'prop_tower' ? -1.4 : 0.45), anchor.z);
+        p.project(this.camera);
+        let sx = (p.x * 0.5 + 0.5) * cw;
+        let sy = (-p.y * 0.5 + 0.5) * ch;
+        if (sx < -60 || sx > cw + 60 || sy < 56 || sy > ch - 96) continue;
+        // Clamp gently within viewport safe margins so edge pins never clip under HUD or off-screen!
+        sx = Math.max(115, Math.min(cw - 115, sx));
+        sy = Math.max(96, Math.min(ch - 108, sy));
+
+        activeIds.add(id);
+        const lvl = props[id] || 0;
+        const inc = lvl > 0 ? getPropertyIncome(state, id, lvl) : 0;
+        const label = lvl > 0
+          ? `${pdef.badge} Lv.${lvl} · +$${inc}/d`
+          : `${pdef.name} · $${pdef.cost.toLocaleString()}`;
+        const kind = lvl > 0 ? 'owned' : 'sale';
+        const isSel = this.selectedPropertyId === id;
+
+        let el = this.propertyPinEls.get(id);
+        if (!el) {
+          el = document.createElement('button');
+          el.type = 'button';
+          el.className = 'city-pin';
+          el.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            if (this.cb.onSelect) this.cb.onSelect({ kind: 'property', id });
+          });
+          this.popupLayer.appendChild(el);
+          this.propertyPinEls.set(id, el);
+        }
+        if (el.dataset.txt !== label || el.dataset.kind !== kind) {
+          el.dataset.txt = label;
+          el.dataset.kind = kind;
+          el.innerHTML = `<span class="pin-dot" style="background:${pdef.color}"></span><span>${label}</span>`;
+        }
+        el.classList.toggle('selected', isSel);
+        el.style.transform = `translate(-50%, -100%) translate(${sx.toFixed(1)}px, ${sy.toFixed(1)}px)`;
+      }
+
+      // Render a crisp "Enter HQ" pin over Third's Studio when roof is closed!
+      if (!this.cutawayMode) {
+        const hqId = '__hq__';
+        const floors = Math.max(1, Math.min(3, state.hqFloors || 1));
+        const p = new THREE.Vector3(0, floors * EXT_WALL_H + 1.8, 0);
+        p.project(this.camera);
+        const sx = (p.x * 0.5 + 0.5) * cw;
+        const sy = (-p.y * 0.5 + 0.5) * ch;
+        if (sx > 40 && sx < cw - 40 && sy > 72 && sy < ch - 95) {
+          activeIds.add(hqId);
+          const label = `${state.companyName || 'Third’s Studio'} · Tầng ${floors} · Vào trụ sở`;
+          let el = this.propertyPinEls.get(hqId);
+          if (!el) {
+            el = document.createElement('button');
+            el.type = 'button';
+            el.className = 'city-pin hq-pin';
+            el.addEventListener('click', (ev) => {
+              ev.stopPropagation();
+              if (this.cb.onSelect) this.cb.onSelect({ kind: 'hq' });
+            });
+            this.popupLayer.appendChild(el);
+            this.propertyPinEls.set(hqId, el);
+          }
+          if (el.dataset.txt !== label) {
+            el.dataset.txt = label;
+            el.innerHTML = `<span class="pin-dot" style="background:#f97316"></span><span>${label}</span>`;
+          }
+          el.style.transform = `translate(-50%, -100%) translate(${sx.toFixed(1)}px, ${sy.toFixed(1)}px)`;
+        }
+      }
+    }
+
+    for (const [id, el] of this.propertyPinEls.entries()) {
+      if (!activeIds.has(id)) {
+        el.remove();
+        this.propertyPinEls.delete(id);
+      }
+    }
   }
 
   bindEvents() {
@@ -1811,15 +2116,20 @@ export class OfficeWorld {
   render(state, dt, timeSec) {
     if (state.dirtyWorld) {
       this.rebuildWorld(state);
+    } else if (state.dirtyCity && this.vungTau) {
+      this.vungTau.syncOwnedProperties(state);
+      state.dirtyCity = false;
     }
+    this.controls.update();
+    this.updateAutoRoofByZoom();
     this.syncStaff(state, dt, timeSec);
+    this.syncPropertyPins(state);
     if (this.vungTau) this.vungTau.update(dt, timeSec, state.speed);
     for (const palm of this.campusPalms) {
       if (palm.group.userData.crown) {
         palm.group.userData.crown.rotation.z = Math.sin(timeSec * 1.3 + palm.phase) * 0.04;
       }
     }
-    this.controls.update();
     this.renderer.render(this.scene, this.camera);
   }
 }
