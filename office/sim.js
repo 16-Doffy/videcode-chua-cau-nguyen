@@ -1265,15 +1265,51 @@ function tickVisitors(state, dt) {
   }
 }
 
-function findSouthEntryTile(state) {
-  let best = null;
+export function findMainEntrance(state) {
+  // Collect all contiguous South-facing exterior wall runs; prefer Reception facing Thuy Van Blvd (+Z).
+  const runs = [];
   for (let z = GRID.SIZE - 1; z >= 0; z--) {
-    for (let x = 0; x < GRID.SIZE; x++) {
-      if (state.grid[tileIndex(x, z)] === 'reception') return { x, z };
-      if (!best && state.grid[tileIndex(x, z)]) best = { x, z };
+    let x = 0;
+    while (x < GRID.SIZE) {
+      const rm = state.grid[tileIndex(x, z)];
+      const southOpen = z === GRID.SIZE - 1 || !state.grid[tileIndex(x, z + 1)];
+      if (rm && southOpen) {
+        const startX = x;
+        while (
+          x + 1 < GRID.SIZE
+          && state.grid[tileIndex(x + 1, z)] === rm
+          && (z === GRID.SIZE - 1 || !state.grid[tileIndex(x + 1, z + 1)])
+        ) {
+          x++;
+        }
+        runs.push({ x0: startX, x1: x, z, rm, len: x - startX + 1 });
+      }
+      x++;
     }
   }
-  return best || { x: 8, z: 11 };
+  if (!runs.length) return { x: 8, z: 11, span: 1 };
+
+  // Prefer Reception runs with len >= 2, then any Reception run, then south-most longest run
+  runs.sort((a, b) => {
+    const aRec = a.rm === 'reception' ? 1 : 0;
+    const bRec = b.rm === 'reception' ? 1 : 0;
+    if (aRec !== bRec) return bRec - aRec;
+    const aWide = a.len >= 2 ? 1 : 0;
+    const bWide = b.len >= 2 ? 1 : 0;
+    if (aWide !== bWide) return bWide - aWide;
+    if (a.z !== b.z) return b.z - a.z;
+    return b.len - a.len;
+  });
+
+  const best = runs[0];
+  const span = best.len >= 2 ? 2 : 1;
+  const x = best.x0 + Math.floor((best.len - span) / 2);
+  return { x, z: best.z, span };
+}
+
+function findSouthEntryTile(state) {
+  const ent = findMainEntrance(state);
+  return { x: ent.x, z: ent.z };
 }
 
 function pickProjectForStaff(state, st) {

@@ -1,16 +1,21 @@
-// Third's Office — 3D Isometric Cutaway Diorama World Renderer (Three.js).
+// Third's Office — 3D Isometric Architectural HQ, Dynamic Corporate Campus & Vung Tau World Renderer (Three.js).
 import * as THREE from '../vendor/three.module.min.js';
 import { OrbitControls } from '../zoo/vendor/OrbitControls.js';
 import { GRID, ROOMS, FURNITURE, ROLES } from './data.js';
 import {
-  tileIndex, inBounds, furnitureFootprint, canPlaceFurniture, previewRoomPaint, findFurnitureAt,
+  tileIndex, inBounds, furnitureFootprint, canPlaceFurniture, previewRoomPaint, findFurnitureAt, findMainEntrance,
 } from './sim.js';
 import { preloadAllModels, createFurnitureMesh } from './models3d.js';
 import { createChibiCharacter } from './chibi.js';
-import { VungTauCity } from './vungtau.js';
+import {
+  VungTauCity, cloneCityAsset, createPalmTree, createTropicalTree, makeSignTexture,
+} from './vungtau.js';
 
 const T = GRID.TILE;
 const HALF = (GRID.SIZE * T) / 2;
+const EXT_WALL_H = 2.55;
+const CUT_WALL_H = 0.56;
+const CAMPUS_Y = -0.185; // Flush on top of Vung Tau HQ campus lawn
 
 export function gridToWorld(gx, gz) {
   return {
@@ -26,6 +31,17 @@ export function worldToGrid(wx, wz) {
   };
 }
 
+function disposeGroup(group) {
+  while (group.children.length) {
+    const c = group.children.pop();
+    c.traverse?.((o) => {
+      if (o.isMesh && o.geometry && !o.userData.sharedGeo) {
+        o.geometry.dispose();
+      }
+    });
+  }
+}
+
 // Procedural warm wood/carpet/tile floor textures for each room type
 function createRoomFloorTexture(roomId, baseHex, accentHex) {
   const c = document.createElement('canvas');
@@ -36,7 +52,6 @@ function createRoomFloorTexture(roomId, baseHex, accentHex) {
   ctx.fillRect(0, 0, 256, 256);
 
   if (roomId === 'ceo' || roomId === 'sales' || roomId === 'meeting') {
-    // Warm wood plank pattern
     const plankH = 32;
     for (let y = 0; y < 256; y += plankH) {
       ctx.fillStyle = y % 64 === 0 ? baseHex : accentHex;
@@ -45,12 +60,10 @@ function createRoomFloorTexture(roomId, baseHex, accentHex) {
       ctx.globalAlpha = 1;
       ctx.fillStyle = 'rgba(70, 42, 20, 0.14)';
       ctx.fillRect(0, y + plankH - 2, 256, 2);
-      // Vertical joint
       const vx = ((y / plankH) * 97 + 44) % 220;
       ctx.fillRect(vx, y, 2, plankH);
     }
   } else if (roomId === 'dev') {
-    // Subtle woven office carpet tiles
     ctx.strokeStyle = 'rgba(255,255,255,0.08)';
     ctx.lineWidth = 2;
     ctx.strokeRect(2, 2, 124, 124);
@@ -61,7 +74,6 @@ function createRoomFloorTexture(roomId, baseHex, accentHex) {
     ctx.fillRect(128, 128, 128, 128);
     ctx.globalAlpha = 1;
   } else {
-    // Warm travertine stone / ceramic tile for reception & lounge
     ctx.strokeStyle = 'rgba(130, 110, 88, 0.15)';
     ctx.lineWidth = 2;
     for (let i = 0; i < 256; i += 64) {
@@ -77,6 +89,52 @@ function createRoomFloorTexture(roomId, baseHex, accentHex) {
   return tex;
 }
 
+function makeFasciaSignTexture(name, sub = 'TECH HEADQUARTERS · VŨNG TÀU', dark = true) {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 128;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = dark ? '#1e293b' : '#f8fafc';
+  ctx.fillRect(0, 0, 512, 128);
+  // Warm amber architectural accent bar on left
+  ctx.fillStyle = '#f59e0b';
+  ctx.fillRect(14, 22, 10, 84);
+  ctx.fillStyle = dark ? '#ffffff' : '#0f172a';
+  ctx.font = '800 42px sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText((name || 'THIRD’S STUDIO').toUpperCase().slice(0, 18), 38, 52);
+  ctx.fillStyle = dark ? '#93c5fd' : '#475569';
+  ctx.font = '700 20px sans-serif';
+  ctx.fillText(sub, 40, 92);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+function isRectEmpty(state, x0, z0, x1, z1) {
+  for (let z = z0; z <= z1; z++) {
+    for (let x = x0; x <= x1; x++) {
+      if (!inBounds(x, z)) return false;
+      if (state.grid[tileIndex(x, z)]) return false;
+    }
+  }
+  return true;
+}
+
+function isCellClearOfRooms(state, gx, gz, pad = 1) {
+  if (!inBounds(gx, gz) || state.grid[tileIndex(gx, gz)]) return false;
+  for (let dz = -pad; dz <= pad; dz++) {
+    for (let dx = -pad; dx <= pad; dx++) {
+      const nx = gx + dx;
+      const nz = gz + dz;
+      if (inBounds(nx, nz) && state.grid[tileIndex(nx, nz)]) return false;
+    }
+  }
+  return true;
+}
+
 export class OfficeWorld {
   constructor(container, popupLayer, callbacks = {}) {
     this.container = container;
@@ -84,10 +142,10 @@ export class OfficeWorld {
     this.cb = callbacks;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color('#ebe4da');
+    this.scene.background = new THREE.Color('#dbe9ef');
 
     // Orthographic Isometric Camera
-    this.frustum = 19.5;
+    this.frustum = 20.5;
     const aspect = container.clientWidth / Math.max(1, container.clientHeight);
     this.camera = new THREE.OrthographicCamera(
       (-this.frustum * aspect) / 2,
@@ -95,7 +153,7 @@ export class OfficeWorld {
       this.frustum / 2,
       -this.frustum / 2,
       0.1,
-      280,
+      380,
     );
     this.cameraAngleStep = 0; // 0..3 (4 isometric views)
     this.targetCenter = new THREE.Vector3(0, 0.4, 0);
@@ -106,18 +164,21 @@ export class OfficeWorld {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.06;
+    this.renderer.toneMappingExposure = 1.05;
     container.appendChild(this.renderer.domElement);
 
     // Controls
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.08;
-    this.controls.minZoom = 0.25;
+    this.controls.minZoom = 0.24;
     this.controls.maxZoom = 2.6;
     this.controls.minPolarAngle = 0.42;
     this.controls.maxPolarAngle = Math.PI / 2.22;
     this.controls.screenSpacePanning = true;
+    this.cutawayMode = true;
+    this.userCutawayPref = true;
+    this.lightingMode = 'day';
     this.resetCamera(false);
 
     // Lighting rig & Vung Tau coastal city surround
@@ -125,22 +186,26 @@ export class OfficeWorld {
     this.vungTau = new VungTauCity(this.scene);
 
     // World groups
+    this.campusGroup = new THREE.Group();
     this.outerGridGroup = new THREE.Group();
     this.roomGroup = new THREE.Group();
     this.wallGroup = new THREE.Group();
+    this.roofGroup = new THREE.Group();
     this.furnGroup = new THREE.Group();
     this.staffGroup = new THREE.Group();
     this.overlayGroup = new THREE.Group();
     this.scene.add(
+      this.campusGroup,
       this.outerGridGroup,
       this.roomGroup,
       this.wallGroup,
+      this.roofGroup,
       this.furnGroup,
       this.staffGroup,
       this.overlayGroup,
     );
 
-    // Reusable floor materials per room
+    // Reusable floor & architectural facade materials
     this.floorMats = {};
     for (const r of Object.values(ROOMS)) {
       this.floorMats[r.id] = new THREE.MeshStandardMaterial({
@@ -149,13 +214,27 @@ export class OfficeWorld {
         metalness: 0.03,
       });
     }
-    this.slabEdgeMat = new THREE.MeshStandardMaterial({ color: '#8f6b4b', roughness: 0.72 });
-    this.wallCreamMat = new THREE.MeshStandardMaterial({ color: '#f4efe6', roughness: 0.85 });
+    this.plinthGraniteMat = new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.78 });
+    this.slabEdgeMat = new THREE.MeshStandardMaterial({ color: '#d6cdc0', roughness: 0.76 });
+    this.extStuccoMat = new THREE.MeshStandardMaterial({ color: '#f4f0e8', roughness: 0.82 });
+    this.extDarkFrameMat = new THREE.MeshStandardMaterial({ color: '#273240', roughness: 0.48, metalness: 0.35 });
+    this.cutCapMat = new THREE.MeshStandardMaterial({ color: '#1f2937', roughness: 0.65 });
+    this.wallCreamMat = new THREE.MeshStandardMaterial({ color: '#f6f2ea', roughness: 0.85 });
     this.wallWoodMat = new THREE.MeshStandardMaterial({ color: '#b48252', roughness: 0.64 });
     this.wallWalnutMat = new THREE.MeshStandardMaterial({ color: '#7a5233', roughness: 0.62 });
-    this.wallGlassMat = new THREE.MeshPhysicalMaterial({
-      color: '#c8e4f4', transparent: true, opacity: 0.30, roughness: 0.12, metalness: 0.05, depthWrite: false,
+    this.extGlassMat = new THREE.MeshPhysicalMaterial({
+      color: '#a8d5ee', transparent: true, opacity: 0.38, roughness: 0.08, metalness: 0.12, depthWrite: false,
     });
+    this.wallGlassMat = new THREE.MeshPhysicalMaterial({
+      color: '#c8e4f4', transparent: true, opacity: 0.28, roughness: 0.12, metalness: 0.05, depthWrite: false,
+    });
+    this.roofDeckMat = new THREE.MeshStandardMaterial({ color: '#e2e6ea', roughness: 0.88 });
+    this.solarMat = new THREE.MeshStandardMaterial({ color: '#1e3a5f', roughness: 0.28, metalness: 0.45 });
+    this.paverWalkMat = new THREE.MeshStandardMaterial({ color: '#e6dfd3', roughness: 0.86 });
+    this.asphaltMat = new THREE.MeshStandardMaterial({ color: '#47505c', roughness: 0.88 });
+    this.hedgeMat = new THREE.MeshStandardMaterial({ color: '#448244', roughness: 0.86 });
+    this.deckWoodMat = new THREE.MeshStandardMaterial({ color: '#a87648', roughness: 0.72 });
+    this.waterMat = new THREE.MeshStandardMaterial({ color: '#38bdf8', roughness: 0.16, metalness: 0.14 });
 
     // Raycasting & Interaction state
     this.raycaster = new THREE.Raycaster();
@@ -169,13 +248,14 @@ export class OfficeWorld {
     this.tool = { mode: 'select', roomType: 'dev', furnType: 'dev_station', rot: 0 };
     this.selectedStaffId = null;
     this.selectedFurnId = null;
-    this.cutawayMode = true;
 
     this.furnMeshes = new Map();
     this.staffActors = new Map();
     this.visitorActors = new Map();
     this.bubbleEls = new Map();
     this.animatedLeds = [];
+    this.campusGlowMats = [];
+    this.campusPalms = [];
     this.activePopups = [];
     this.ghostMesh = null;
     this.ghostType = null;
@@ -215,12 +295,12 @@ export class OfficeWorld {
     this.scene.add(this.hemi);
 
     this.sun = new THREE.DirectionalLight('#fff5e4', 2.05);
-    this.sun.position.set(28, 42, 24);
+    this.sun.position.set(32, 48, 28);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
     this.sun.shadow.camera.near = 4;
-    this.sun.shadow.camera.far = 140;
-    const d = 46;
+    this.sun.shadow.camera.far = 185;
+    const d = 62;
     this.sun.shadow.camera.left = -d;
     this.sun.shadow.camera.right = d;
     this.sun.shadow.camera.top = d;
@@ -229,84 +309,105 @@ export class OfficeWorld {
     this.sun.shadow.normalBias = 0.025;
     this.scene.add(this.sun);
 
-    // Subtle cool fill from opposite side to prevent harsh black shadows
     this.fill = new THREE.DirectionalLight('#dbeafe', 0.55);
-    this.fill.position.set(-18, 16, -14);
+    this.fill.position.set(-22, 18, -16);
     this.scene.add(this.fill);
 
-    // Interior warm point lights activated in sunset/night mode
     this.nightLights = [];
-    const pts = [[0, 3.2, 0], [-6.5, 3.0, 2.5], [5.5, 3.0, -3.5], [6.5, 3.0, 4.0], [-4.5, 3.0, -5.0]];
+    const pts = [[0, 2.05, 0], [-6.5, 2.05, 2.5], [5.5, 2.05, -3.5], [6.5, 2.05, 4.0], [-4.5, 2.05, -5.0]];
     for (const [x, y, z] of pts) {
       const pl = new THREE.PointLight('#ffcb85', 0, 14, 1.5);
       pl.position.set(x, y, z);
       this.scene.add(pl);
       this.nightLights.push(pl);
     }
+  }
 
-    // Soft ground shadow catcher plane far below diorama
-    const shadowPlane = new THREE.Mesh(
-      new THREE.PlaneGeometry(120, 120),
-      new THREE.ShadowMaterial({ opacity: 0.14 }),
-    );
-    shadowPlane.rotation.x = -Math.PI / 2;
-    shadowPlane.position.y = -0.22;
-    shadowPlane.receiveShadow = true;
-    this.scene.add(shadowPlane);
+  syncCampusGlow() {
+    const isNight = this.lightingMode === 'night';
+    const isSunset = this.lightingMode === 'sunset';
+    const intensity = isNight ? 2.2 : isSunset ? 1.1 : 0.18;
+    if (this.campusGlowMats) {
+      for (const m of this.campusGlowMats) {
+        m.emissiveIntensity = intensity;
+      }
+    }
+    // Interior point lights illuminate cutaway rooms; turn off when closed roof is active so ZERO light bleeds through roof!
+    const roomLight = this.cutawayMode ? (isNight ? 4.2 : isSunset ? 1.6 : 0) : 0;
+    if (this.nightLights) {
+      for (const l of this.nightLights) {
+        l.intensity = roomLight;
+      }
+    }
+    // Warm golden interior glow shining softly through panoramic exterior windows at Sunset & Night
+    if (this.extGlassMat) {
+      this.extGlassMat.emissive.set(isNight ? '#fbbf24' : '#f59e0b');
+      this.extGlassMat.emissiveIntensity = isNight ? (this.cutawayMode ? 0.35 : 0.9) : isSunset ? 0.25 : 0;
+    }
   }
 
   setLightingMode(mode) {
-    document.body.dataset.theme = mode || 'day';
-    if (this.vungTau) this.vungTau.setLightingMode(mode || 'day');
-    if (mode === 'sunset') {
+    this.lightingMode = mode || 'day';
+    document.body.dataset.theme = this.lightingMode;
+    if (this.vungTau) this.vungTau.setLightingMode(this.lightingMode);
+    if (this.lightingMode === 'sunset') {
       this.scene.background.set('#e5c3ad');
       this.sun.color.set('#ffb877');
       this.sun.intensity = 2.0;
-      this.sun.position.set(32, 22, 26);
+      this.sun.position.set(36, 24, 30);
       this.hemi.color.set('#ffe4c4');
       this.hemi.groundColor.set('#7a5b4a');
       this.hemi.intensity = 0.95;
       this.fill.intensity = 0.45;
-      this.nightLights.forEach((l) => { l.intensity = 1.8; });
-    } else if (mode === 'night') {
+    } else if (this.lightingMode === 'night') {
       this.scene.background.set('#141c2c');
       this.sun.color.set('#7ca2dc');
       this.sun.intensity = 0.72;
-      this.sun.position.set(-24, 34, 20);
+      this.sun.position.set(-28, 38, 24);
       this.hemi.color.set('#4c648f');
       this.hemi.groundColor.set('#1e2433');
       this.hemi.intensity = 0.65;
       this.fill.intensity = 0.25;
-      this.nightLights.forEach((l) => { l.intensity = 4.5; });
     } else {
-      // Bright Vung Tau coastal sunny sky
       this.scene.background.set('#dbe9ef');
       this.sun.color.set('#fff6e5');
       this.sun.intensity = 2.08;
-      this.sun.position.set(28, 42, 24);
+      this.sun.position.set(32, 48, 28);
       this.hemi.color.set('#f5fbff');
       this.hemi.groundColor.set('#b89b7e');
       this.hemi.intensity = 1.18;
       this.fill.intensity = 0.55;
-      this.nightLights.forEach((l) => { l.intensity = 0; });
     }
+    this.syncCampusGlow();
+  }
+
+  syncCutawayButton() {
+    const btn = document.getElementById('toggle-cutaway');
+    if (btn) btn.setAttribute('aria-pressed', String(!!this.cutawayMode));
   }
 
   resetCamera(animate = true) {
     this.cameraAngleStep = 0;
     this.isCityOverview = false;
-    this.controls.target.set(-0.9, 0.35, -0.6);
-    this.applyIsoAngle(0, 0.84);
-    if (this.lastState && this.cutawayMode) this.rebuildFloorsAndWalls(this.lastState);
+    this.cutawayMode = this.userCutawayPref;
+    this.syncCutawayButton();
+    this.controls.target.set(-0.5, 0.35, 0.8);
+    this.applyIsoAngle(0, 0.78);
+    if (this.lastState) this.rebuildFloorsAndWalls(this.lastState);
+    this.syncCampusGlow();
     if (!animate) this.controls.update();
   }
 
   focusCityView() {
     this.cameraAngleStep = 0;
     this.isCityOverview = true;
-    this.controls.target.set(-2.5, 0.4, 5.2);
-    this.applyIsoAngle(0, 0.36);
-    if (this.lastState && this.cutawayMode) this.rebuildFloorsAndWalls(this.lastState);
+    // Show complete modern coastal HQ building + rooftop in Vung Tau city panorama (framing Lighthouse + Skyline!)
+    this.cutawayMode = false;
+    this.syncCutawayButton();
+    this.controls.target.set(-4.5, 0.8, 5.0);
+    this.applyIsoAngle(0, 0.305);
+    if (this.lastState) this.rebuildFloorsAndWalls(this.lastState);
+    this.syncCampusGlow();
   }
 
   toggleCityView() {
@@ -331,12 +432,12 @@ export class OfficeWorld {
     return map[this.cameraAngleStep % 4];
   }
 
-  applyIsoAngle(step, zoom = 0.84) {
+  applyIsoAngle(step, zoom = 0.78) {
     const rad = Math.PI / 4 + step * (Math.PI / 2);
-    const dist = 54;
+    const dist = 62;
     const tx = this.controls.target.x;
     const tz = this.controls.target.z;
-    this.camera.position.set(tx + Math.sin(rad) * dist, 43.5, tz + Math.cos(rad) * dist);
+    this.camera.position.set(tx + Math.sin(rad) * dist, 49.0, tz + Math.cos(rad) * dist);
     this.camera.zoom = zoom;
     this.camera.updateProjectionMatrix();
     this.controls.update();
@@ -363,30 +464,34 @@ export class OfficeWorld {
     if (!staffId && !furnId) this.selectRing.visible = false;
   }
 
-  // --- Rebuild World Architecture from state.grid & state.furniture ---
+  // --- Rebuild World Architecture, Dynamic Corporate Campus & Rooftop ---
 
   rebuildWorld(state) {
     this.lastState = state;
+    this.campusGlowMats = [];
+    this.campusPalms = [];
     this.rebuildOuterGrid(state);
     this.rebuildFloorsAndWalls(state);
+    this.rebuildCampusGrounds(state);
     this.rebuildFurniture(state);
+    this.syncCampusGlow();
     state.dirtyWorld = false;
   }
 
   rebuildOuterGrid(state) {
-    while (this.outerGridGroup.children.length) {
-      const c = this.outerGridGroup.children.pop();
-      if (c.geometry) c.geometry.dispose();
-    }
+    disposeGroup(this.outerGridGroup);
 
-    const tileGeo = new THREE.BoxGeometry(T * 0.9, 0.04, T * 0.9);
-    const nearMat = new THREE.MeshStandardMaterial({ color: '#f8f5ef', roughness: 0.92, transparent: true, opacity: 0.85 });
-    const farMat = new THREE.MeshStandardMaterial({ color: '#f3eee6', roughness: 0.95, transparent: true, opacity: 0.35 });
+    // Clean translucent architectural plot grid — shown ONLY during Room Build / Demolish mode!
+    const tileGeo = new THREE.PlaneGeometry(T * 0.9, T * 0.9);
+    const nearMat = new THREE.MeshBasicMaterial({
+      color: '#ffffff', transparent: true, opacity: 0.42, depthWrite: false,
+    });
+    const farMat = new THREE.MeshBasicMaterial({
+      color: '#e2e8f0', transparent: true, opacity: 0.22, depthWrite: false,
+    });
 
-    // Determine proximity to existing floor tiles so white expansion tiles halo the diorama like the reference photo!
     const nearPositions = [];
     const farPositions = [];
-
     for (let z = 0; z < GRID.SIZE; z++) {
       for (let x = 0; x < GRID.SIZE; x++) {
         if (state.grid[tileIndex(x, z)]) continue;
@@ -407,60 +512,70 @@ export class OfficeWorld {
     }
 
     const dummy = new THREE.Object3D();
+    dummy.rotation.x = -Math.PI / 2;
     if (nearPositions.length) {
       const instNear = new THREE.InstancedMesh(tileGeo, nearMat, nearPositions.length);
       nearPositions.forEach((p, i) => {
-        dummy.position.set(p.x, -0.16, p.z);
+        dummy.position.set(p.x, CAMPUS_Y + 0.04, p.z);
         dummy.updateMatrix();
         instNear.setMatrixAt(i, dummy.matrix);
       });
-      instNear.receiveShadow = true;
       this.outerGridGroup.add(instNear);
     }
-
     if (farPositions.length) {
       const instFar = new THREE.InstancedMesh(tileGeo, farMat, farPositions.length);
       farPositions.forEach((p, i) => {
-        dummy.position.set(p.x, -0.17, p.z);
+        dummy.position.set(p.x, CAMPUS_Y + 0.035, p.z);
         dummy.updateMatrix();
         instFar.setMatrixAt(i, dummy.matrix);
       });
-      instFar.name = 'farGrid';
       this.outerGridGroup.add(instFar);
     }
     this.updateOuterGridVisibility();
   }
 
   updateOuterGridVisibility() {
-    const far = this.outerGridGroup.getObjectByName('farGrid');
-    if (far) {
-      far.visible = this.tool.mode === 'room';
-    }
+    // Hide raw build grid during normal play so the landscaped corporate campus shines!
+    this.outerGridGroup.visible = this.tool.mode === 'room' || this.tool.mode === 'demolish';
   }
 
   rebuildFloorsAndWalls(state) {
-    while (this.roomGroup.children.length) {
-      const c = this.roomGroup.children.pop();
-      if (c.geometry) c.geometry.dispose();
-    }
-    while (this.wallGroup.children.length) {
-      const c = this.wallGroup.children.pop();
-      if (c.geometry) c.geometry.dispose();
-    }
+    disposeGroup(this.roomGroup);
+    disposeGroup(this.wallGroup);
+    disposeGroup(this.roofGroup);
 
-    // 1. Floor slabs batched per room type
+    const entrance = findMainEntrance(state);
+
+    // 1. Two-tier Architectural Foundation Plinth + Interior Room Flooring
     const byRoom = {};
+    const allBuilt = [];
     for (let z = 0; z < GRID.SIZE; z++) {
       for (let x = 0; x < GRID.SIZE; x++) {
         const rm = state.grid[tileIndex(x, z)];
         if (!rm) continue;
         if (!byRoom[rm]) byRoom[rm] = [];
         byRoom[rm].push({ x, z });
+        allBuilt.push({ x, z, rm });
       }
     }
 
-    const slabGeo = new THREE.BoxGeometry(T, 0.18, T);
     const dummy = new THREE.Object3D();
+    if (allBuilt.length) {
+      // Dark granite structural foundation base grounded solidly into campus lawn (-0.23 .. -0.07)
+      const plinthGeo = new THREE.BoxGeometry(T + 0.04, 0.16, T + 0.04);
+      const plinthInst = new THREE.InstancedMesh(plinthGeo, this.plinthGraniteMat, allBuilt.length);
+      plinthInst.receiveShadow = true;
+      plinthInst.castShadow = true;
+      allBuilt.forEach((c, i) => {
+        const w = gridToWorld(c.x, c.z);
+        dummy.position.set(w.x, -0.15, w.z);
+        dummy.updateMatrix();
+        plinthInst.setMatrixAt(i, dummy.matrix);
+      });
+      this.roomGroup.add(plinthInst);
+    }
+
+    const slabGeo = new THREE.BoxGeometry(T, 0.08, T);
     for (const [rm, cells] of Object.entries(byRoom)) {
       const matList = [
         this.slabEdgeMat, this.slabEdgeMat,
@@ -472,24 +587,28 @@ export class OfficeWorld {
       inst.castShadow = true;
       cells.forEach((c, i) => {
         const w = gridToWorld(c.x, c.z);
-        dummy.position.set(w.x, -0.09, w.z);
+        dummy.position.set(w.x, -0.04, w.z);
         dummy.updateMatrix();
         inst.setMatrixAt(i, dummy.matrix);
       });
       this.roomGroup.add(inst);
     }
 
-    // 2. Smart Cutaway Timber-Glass Walls
-    // Collect internal boundary segments per room-pair so we automatically punch a clean doorway!
+    // 2. Exterior Building Facade Walls vs Interior Room Partitions
     const internalRuns = new Map();
     const outerSegments = [];
+    const cornerHeightMap = new Map();
+
+    const recordCorner = (vx, vz, h) => {
+      const k = `${vx},${vz}`;
+      cornerHeightMap.set(k, Math.max(cornerHeightMap.get(k) || 0, h));
+    };
 
     for (let z = 0; z < GRID.SIZE; z++) {
       for (let x = 0; x < GRID.SIZE; x++) {
         const rm = state.grid[tileIndex(x, z)];
         if (!rm) continue;
 
-        // Check 4 neighbors: N(z-1), S(z+1), W(x-1), E(x+1)
         const dirs = [
           { dx: 0, dz: -1, edge: 'N' },
           { dx: 0, dz: 1, edge: 'S' },
@@ -505,7 +624,6 @@ export class OfficeWorld {
           if (!nrm) {
             outerSegments.push({ x, z, edge: d.edge, rm });
           } else if (d.edge === 'E' || d.edge === 'S') {
-            // Only record internal wall once (from W->E or N->S)
             const key = [rm, nrm].sort().join('|');
             if (!internalRuns.has(key)) internalRuns.set(key, []);
             internalRuns.get(key).push({ x, z, edge: d.edge, rm, nrm });
@@ -514,70 +632,163 @@ export class OfficeWorld {
       }
     }
 
-    // Render outer walls: tall glass-timber on the 2 back edges of current view, crisp low cutaway lip in front
     const backEdges = this.getBackEdges();
     for (const seg of outerSegments) {
-      const isBackWall = backEdges.includes(seg.edge) || !this.cutawayMode;
-      const isSolidWall = seg.rm === 'ceo' && backEdges.includes(seg.edge) && ((seg.x + seg.z) % 3 !== 0);
-      this.addWallSegment(seg.x, seg.z, seg.edge, isBackWall ? (isSolidWall ? 'solid' : 'glass_tall') : 'cut_lip');
+      const isMainDoor = seg.edge === 'S'
+        && seg.z === entrance.z
+        && seg.x >= entrance.x
+        && seg.x < entrance.x + entrance.span;
+      const isTall = backEdges.includes(seg.edge) || !this.cutawayMode;
+
+      let style = 'ext_cutaway';
+      let colH = CUT_WALL_H + 0.04;
+      if (isMainDoor) {
+        style = 'ext_entrance_door';
+        colH = EXT_WALL_H;
+      } else if (isTall) {
+        const isSolid = seg.rm === 'ceo' && ((seg.x + seg.z) % 3 !== 0);
+        style = isSolid ? 'ext_solid' : 'ext_curtain';
+        colH = EXT_WALL_H;
+      }
+      this.addWallSegment(seg.x, seg.z, seg.edge, style, this.cutawayMode);
+
+      // Register outer corner columns for crisp architectural wall joins
+      if (seg.edge === 'N') { recordCorner(seg.x, seg.z, colH); recordCorner(seg.x + 1, seg.z, colH); }
+      if (seg.edge === 'S') { recordCorner(seg.x, seg.z + 1, colH); recordCorner(seg.x + 1, seg.z + 1, colH); }
+      if (seg.edge === 'W') { recordCorner(seg.x, seg.z, colH); recordCorner(seg.x, seg.z + 1, colH); }
+      if (seg.edge === 'E') { recordCorner(seg.x + 1, seg.z, colH); recordCorner(seg.x + 1, seg.z + 1, colH); }
     }
 
-    // Render internal room dividers with automatic doorways at the midpoint of each shared wall
+    // Add architectural corner piers on true outer corners (where horizontal & vertical exterior walls meet)
+    for (const [k, h] of cornerHeightMap.entries()) {
+      const [vx, vz] = k.split(',').map(Number);
+      let occCount = 0;
+      for (const [dx, dz] of [[-1, -1], [0, -1], [-1, 0], [0, 0]]) {
+        const gx = vx + dx;
+        const gz = vz + dz;
+        if (inBounds(gx, gz) && state.grid[tileIndex(gx, gz)]) occCount++;
+      }
+      if (occCount === 1 || occCount === 3) {
+        const wx = vx * T - HALF;
+        const wz = vz * T - HALF;
+        const pier = new THREE.Mesh(
+          new THREE.BoxGeometry(0.28, h, 0.28),
+          h > 1 ? this.extStuccoMat : this.extDarkFrameMat,
+        );
+        pier.position.set(wx, h / 2 - 0.04, wz);
+        pier.castShadow = true;
+        pier.receiveShadow = true;
+        this.wallGroup.add(pier);
+        if (h <= 1) {
+          const cap = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.05, 0.3), this.cutCapMat);
+          cap.position.set(wx, h - 0.02, wz);
+          this.wallGroup.add(cap);
+        }
+      }
+    }
+
+    // 3. Grand Architectural Main Entrance Portico, Canopy & Company Signage!
+    this.buildEntrancePortico(entrance, state);
+
+    // 4. Internal warm-timber room dividers with automatic open doorways
     for (const segs of internalRuns.values()) {
       const doorIndex = Math.floor(segs.length / 2);
       segs.forEach((seg, idx) => {
-        if (idx === doorIndex) {
-          this.addWallSegment(seg.x, seg.z, seg.edge, 'doorway');
-        } else {
-          this.addWallSegment(seg.x, seg.z, seg.edge, 'glass_mid');
-        }
+        this.addWallSegment(seg.x, seg.z, seg.edge, idx === doorIndex ? 'doorway' : 'glass_mid', this.cutawayMode);
       });
+    }
+
+    // 5. Complete Modern Coastal Rooftop (when Cutaway is OFF / City Panorama mode)
+    if (!this.cutawayMode && allBuilt.length) {
+      this.buildArchitecturalRoof(state, allBuilt, entrance);
     }
   }
 
-  addWallSegment(gx, gz, edge, style) {
+  addWallSegment(gx, gz, edge, style, isCutaway) {
     const w = gridToWorld(gx, gz);
     const halfT = T / 2;
     const g = new THREE.Group();
 
-    if (edge === 'N') { g.position.set(w.x, 0, w.z - halfT); }
-    else if (edge === 'S') { g.position.set(w.x, 0, w.z + halfT); }
-    else if (edge === 'W') { g.position.set(w.x - halfT, 0, w.z); g.rotation.y = Math.PI / 2; }
+    // Rotate so local +Z ALWAYS points OUTWARD from the building!
+    if (edge === 'S') { g.position.set(w.x, 0, w.z + halfT); g.rotation.y = 0; }
+    else if (edge === 'N') { g.position.set(w.x, 0, w.z - halfT); g.rotation.y = Math.PI; }
     else if (edge === 'E') { g.position.set(w.x + halfT, 0, w.z); g.rotation.y = Math.PI / 2; }
+    else if (edge === 'W') { g.position.set(w.x - halfT, 0, w.z); g.rotation.y = -Math.PI / 2; }
 
-    const thick = 0.12;
-    const len = T + 0.08;
-
+    const len = T + 0.06;
     const box = (bw, bh, bd, mat, px, py, pz) => {
       const m = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bd), mat);
       m.position.set(px, py, pz);
-      m.castShadow = mat !== this.wallGlassMat;
+      m.castShadow = mat !== this.wallGlassMat && mat !== this.extGlassMat;
       m.receiveShadow = true;
       g.add(m);
     };
 
-    if (style === 'cut_lip') {
-      // Crisp wooden cutaway border edge on foreground sides
-      box(len, 0.22, thick, this.wallWoodMat, 0, 0.11, 0);
-    } else if (style === 'solid') {
-      // Cream architectural wall with warm walnut baseboard & crown cap
-      const H = GRID.WALL_H;
-      box(len, H, thick, this.wallCreamMat, 0, H / 2, 0);
-      box(len + 0.02, 0.16, thick + 0.03, this.wallWalnutMat, 0, 0.08, 0);
-      box(len + 0.02, 0.09, thick + 0.04, this.wallWoodMat, 0, H + 0.03, 0);
-    } else if (style === 'glass_tall') {
-      // Signature warm-timber panoramic office window wall from reference image
-      const H = GRID.WALL_H;
-      box(len, 0.34, thick, this.wallCreamMat, 0, 0.17, 0);
-      box(len + 0.02, 0.08, thick + 0.03, this.wallWoodMat, 0, 0.36, 0);
-      box(len + 0.02, 0.11, thick + 0.04, this.wallWoodMat, 0, H - 0.02, 0);
-      // Timber posts left & right
-      box(0.11, H, thick + 0.02, this.wallWoodMat, -T / 2, H / 2, 0);
-      box(0.11, H, thick + 0.02, this.wallWoodMat, T / 2, H / 2, 0);
-      // Clear glass pane
-      box(T - 0.08, H - 0.44, 0.04, this.wallGlassMat, 0, 0.38 + (H - 0.44) / 2, 0);
+    if (style === 'ext_cutaway') {
+      // Thick real architectural exterior wall sliced cleanly at waist height with dark section cap!
+      const H = CUT_WALL_H;
+      const thick = 0.24;
+      // Outer dark granite water-table base
+      box(len, 0.20, thick + 0.04, this.plinthGraniteMat, 0, 0.06, 0.02);
+      // Main white architectural wall body
+      box(len, H - 0.14, thick, this.extStuccoMat, 0, 0.16 + (H - 0.14) / 2, 0);
+      // Warm interior baseboard trim
+      box(len, 0.14, 0.04, this.wallWoodMat, 0, 0.08, -thick / 2 - 0.01);
+      // Crisp dark charcoal-slate architectural section-cut cap on top!
+      box(len + 0.02, 0.06, thick + 0.03, this.cutCapMat, 0, H + 0.03, 0);
+    } else if (style === 'ext_curtain') {
+      // Modern coastal office exterior curtain-wall facade + sun-shading louver + roof cornice!
+      const H = EXT_WALL_H;
+      const thick = 0.24;
+      // Lower architectural concrete/stucco spandrel wall + dark granite plinth
+      box(len, 0.22, thick + 0.04, this.plinthGraniteMat, 0, 0.07, 0.02);
+      box(len, 0.42, thick, this.extStuccoMat, 0, 0.36, 0);
+      // Dark anodized aluminum curtain-wall mullions & sill
+      box(len, 0.08, thick + 0.02, this.extDarkFrameMat, 0, 0.59, 0);
+      box(0.12, H, thick + 0.02, this.extDarkFrameMat, -T / 2, H / 2, 0);
+      box(0.12, H, thick + 0.02, this.extDarkFrameMat, T / 2, H / 2, 0);
+      box(0.06, H - 0.72, 0.10, this.extDarkFrameMat, 0, 0.60 + (H - 0.72) / 2, 0);
+      // Panoramic tinted glass curtain pane
+      box(T - 0.1, H - 0.76, 0.04, this.extGlassMat, 0, 0.62 + (H - 0.76) / 2, 0);
+      // Exterior warm-cedar horizontal sun-shading louver (brise-soleil) on +Z outward face
+      box(len, 0.07, 0.34, this.wallWoodMat, 0, H - 0.32, 0.20);
+      // Top white architectural roof cornice beam
+      box(len + 0.04, 0.22, thick + 0.08, this.extStuccoMat, 0, H - 0.08, 0.02);
+      // Subtle cantilevered exterior eave overhang in cutaway mode so the building feels properly roofed!
+      if (isCutaway) {
+        box(len + 0.06, 0.12, 0.56, this.extStuccoMat, 0, H + 0.04, 0.22);
+        box(len + 0.06, 0.05, 0.58, this.extDarkFrameMat, 0, H + 0.11, 0.22);
+      }
+    } else if (style === 'ext_solid') {
+      // Architectural solid feature facade (white stucco + exterior timber slats + roof eave)
+      const H = EXT_WALL_H;
+      const thick = 0.24;
+      box(len, 0.22, thick + 0.04, this.plinthGraniteMat, 0, 0.07, 0.02);
+      box(len, H - 0.14, thick, this.extStuccoMat, 0, 0.18 + (H - 0.14) / 2, 0);
+      // Interior walnut trim
+      box(len, 0.16, 0.04, this.wallWalnutMat, 0, 0.08, -thick / 2 - 0.01);
+      // Exterior vertical architectural cedar slats
+      for (const sx of [-0.48, -0.16, 0.16, 0.48]) {
+        box(0.08, H - 0.48, 0.06, this.wallWoodMat, sx, H / 2 + 0.04, thick / 2 + 0.03);
+      }
+      box(len + 0.04, 0.22, thick + 0.08, this.extStuccoMat, 0, H - 0.08, 0.02);
+      if (isCutaway) {
+        box(len + 0.06, 0.12, 0.56, this.extStuccoMat, 0, H + 0.04, 0.22);
+        box(len + 0.06, 0.05, 0.58, this.extDarkFrameMat, 0, H + 0.11, 0.22);
+      }
+    } else if (style === 'ext_entrance_door') {
+      // Sleek automatic sliding glass main entrance doors (parted slightly open!)
+      const H = EXT_WALL_H;
+      box(0.14, H, 0.24, this.extDarkFrameMat, -T / 2, H / 2, 0);
+      box(0.14, H, 0.24, this.extDarkFrameMat, T / 2, H / 2, 0);
+      // Transom lintel beam
+      box(len, 0.34, 0.24, this.extDarkFrameMat, 0, H - 0.17, 0);
+      // Recessed sliding glass leaf slightly slid open toward edge
+      box(T * 0.44, H - 0.42, 0.05, this.extGlassMat, -T * 0.22, (H - 0.42) / 2 + 0.04, 0);
+      box(0.05, 0.55, 0.08, this.extDarkFrameMat, -0.02, 1.05, 0.03);
+      // Dark threshold plate
+      box(T, 0.04, 0.34, this.plinthGraniteMat, 0, 0.01, 0.04);
     } else if (style === 'glass_mid') {
-      // Interior half-glass partition so every room stays readable
       const H = 1.62;
       box(len, 0.32, 0.10, this.wallCreamMat, 0, 0.16, 0);
       box(len, 0.07, 0.12, this.wallWoodMat, 0, H, 0);
@@ -585,7 +796,6 @@ export class OfficeWorld {
       box(0.09, H, 0.11, this.wallWoodMat, T / 2, H / 2, 0);
       box(T - 0.08, H - 0.36, 0.035, this.wallGlassMat, 0, 0.34 + (H - 0.36) / 2, 0);
     } else if (style === 'doorway') {
-      // Open modern doorway jambs so staff stroll cleanly between rooms
       const H = 1.62;
       box(0.12, H, 0.12, this.wallWoodMat, -T / 2, H / 2, 0);
       box(0.12, H, 0.12, this.wallWoodMat, T / 2, H / 2, 0);
@@ -593,6 +803,579 @@ export class OfficeWorld {
     }
 
     this.wallGroup.add(g);
+  }
+
+  buildEntrancePortico(entrance, state) {
+    const leftW = gridToWorld(entrance.x, entrance.z);
+    const rightW = gridToWorld(entrance.x + entrance.span - 1, entrance.z);
+    const cx = (leftW.x + rightW.x) / 2;
+    const edgeZ = leftW.z + T / 2;
+    const canopyW = entrance.span * T + 1.3;
+    const canopyD = 2.15;
+
+    const g = new THREE.Group();
+    g.position.set(cx, 0, edgeZ);
+
+    // 1. Wide Travertine Entrance Steps bridging lobby floor (Y=0) down to campus promenade (Y=-0.185)
+    const step1 = new THREE.Mesh(new THREE.BoxGeometry(canopyW + 0.4, 0.12, 0.72), this.slabEdgeMat);
+    step1.position.set(0, -0.06, 0.36);
+    step1.receiveShadow = true;
+    step1.castShadow = true;
+    g.add(step1);
+
+    const step2 = new THREE.Mesh(new THREE.BoxGeometry(canopyW + 0.85, 0.10, 1.35), this.paverWalkMat);
+    step2.position.set(0, -0.14, 0.68);
+    step2.receiveShadow = true;
+    g.add(step2);
+
+    // Charcoal welcome mat flush at main threshold
+    const matMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(entrance.span * T - 0.2, 0.025, 0.7),
+      this.cutCapMat,
+    );
+    matMesh.position.set(0, 0.005, 0.35);
+    g.add(matMesh);
+
+    // 2. Cantilevered Modern Architectural Entrance Canopy + Cedar Soffit + Slim Steel Columns
+    const canopyTop = new THREE.Mesh(new THREE.BoxGeometry(canopyW, 0.24, canopyD), this.extStuccoMat);
+    canopyTop.position.set(0, EXT_WALL_H - 0.06, canopyD / 2 + 0.04);
+    canopyTop.castShadow = true;
+    canopyTop.receiveShadow = true;
+    g.add(canopyTop);
+
+    const canopyFascia = new THREE.Mesh(new THREE.BoxGeometry(canopyW + 0.06, 0.08, canopyD + 0.06), this.extDarkFrameMat);
+    canopyFascia.position.set(0, EXT_WALL_H + 0.08, canopyD / 2 + 0.04);
+    g.add(canopyFascia);
+
+    // Warm wood soffit underside
+    const soffit = new THREE.Mesh(new THREE.BoxGeometry(canopyW - 0.22, 0.05, canopyD - 0.2), this.wallWoodMat);
+    soffit.position.set(0, EXT_WALL_H - 0.19, canopyD / 2 + 0.04);
+    g.add(soffit);
+
+    // Twin sleek dark steel front columns
+    for (const side of [-1, 1]) {
+      const col = new THREE.Mesh(new THREE.BoxGeometry(0.16, EXT_WALL_H, 0.16), this.extDarkFrameMat);
+      col.position.set(side * (canopyW / 2 - 0.18), EXT_WALL_H / 2 - 0.1, canopyD - 0.14);
+      col.castShadow = true;
+      g.add(col);
+    }
+
+    // Glowing recessed canopy downlights
+    const spotMat = new THREE.MeshStandardMaterial({
+      color: '#fef3c7', emissive: '#fbbf24', emissiveIntensity: 0.35, roughness: 0.2,
+    });
+    this.campusGlowMats.push(spotMat);
+    for (const sx of [-canopyW * 0.26, 0, canopyW * 0.26]) {
+      const bulb = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.03, 10), spotMat);
+      bulb.position.set(sx, EXT_WALL_H - 0.22, canopyD * 0.56);
+      g.add(bulb);
+    }
+
+    // 3. Crisp Architectural Company Fascia Sign mounted proudly on the front of the Entrance Canopy!
+    const signTex = makeFasciaSignTexture(state.companyName || 'Third’s Studio', 'TECH HQ · 188 THÙY VÂN');
+    const signMat = new THREE.MeshStandardMaterial({
+      map: signTex, emissive: '#ffffff', emissiveMap: signTex, emissiveIntensity: 0.2, roughness: 0.35,
+    });
+    this.campusGlowMats.push(signMat);
+    const signW = Math.min(canopyW - 0.3, 3.8);
+    const signBox = new THREE.Mesh(new THREE.BoxGeometry(signW, 0.72, 0.10), signMat);
+    signBox.position.set(0, EXT_WALL_H + 0.42, canopyD - 0.02);
+    signBox.castShadow = true;
+    g.add(signBox);
+
+    // 4. Twin Architectural Planter Boxes flanking the entrance steps
+    for (const side of [-1, 1]) {
+      const px = side * (canopyW / 2 + 0.35);
+      const planter = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.46, 0.88), this.extStuccoMat);
+      planter.position.set(px, 0.05, 0.78);
+      planter.castShadow = true;
+      planter.receiveShadow = true;
+      g.add(planter);
+      const bush = new THREE.Mesh(new THREE.DodecahedronGeometry(0.42, 1), this.hedgeMat);
+      bush.position.set(px, 0.52, 0.78);
+      bush.scale.set(1, 0.82, 1);
+      bush.castShadow = true;
+      g.add(bush);
+    }
+
+    this.wallGroup.add(g);
+  }
+
+  buildArchitecturalRoof(state, allBuilt, entrance) {
+    const roofY = EXT_WALL_H + 0.04;
+    const deckGeo = new THREE.BoxGeometry(T + 0.02, 0.14, T + 0.02);
+    const dummy = new THREE.Object3D();
+
+    // Identify reception skylight tiles so we punch an architectural glass atrium over the hub!
+    const skylightTiles = new Set();
+    const recCells = allBuilt.filter((c) => c.rm === 'reception');
+    if (recCells.length >= 4) {
+      let minX = 99; let maxX = -1; let minZ = 99; let maxZ = -1;
+      for (const c of recCells) {
+        minX = Math.min(minX, c.x); maxX = Math.max(maxX, c.x);
+        minZ = Math.min(minZ, c.z); maxZ = Math.max(maxZ, c.z);
+      }
+      const cx = Math.floor((minX + maxX) / 2);
+      const cz = Math.floor((minZ + maxZ) / 2);
+      for (let dz = 0; dz <= 1; dz++) {
+        for (let dx = 0; dx <= 1; dx++) {
+          if (state.grid[tileIndex(cx + dx, cz + dz)] === 'reception') {
+            skylightTiles.add(tileIndex(cx + dx, cz + dz));
+          }
+        }
+      }
+    }
+
+    const solidRoofCells = allBuilt.filter((c) => !skylightTiles.has(tileIndex(c.x, c.z)));
+    if (solidRoofCells.length) {
+      const deckInst = new THREE.InstancedMesh(deckGeo, this.roofDeckMat, solidRoofCells.length);
+      deckInst.receiveShadow = true;
+      deckInst.castShadow = true;
+      solidRoofCells.forEach((c, i) => {
+        const w = gridToWorld(c.x, c.z);
+        dummy.position.set(w.x, roofY, w.z);
+        dummy.updateMatrix();
+        deckInst.setMatrixAt(i, dummy.matrix);
+      });
+      this.roofGroup.add(deckInst);
+    }
+
+    // Raised perimeter parapet wall + crisp dark coping cap around the entire roof edge
+    for (const c of allBuilt) {
+      const w = gridToWorld(c.x, c.z);
+      const dirs = [
+        { dx: 0, dz: -1, ox: 0, oz: -T / 2, rot: 0 },
+        { dx: 0, dz: 1, ox: 0, oz: T / 2, rot: 0 },
+        { dx: -1, dz: 0, ox: -T / 2, oz: 0, rot: Math.PI / 2 },
+        { dx: 1, dz: 0, ox: T / 2, oz: 0, rot: Math.PI / 2 },
+      ];
+      for (const d of dirs) {
+        const nx = c.x + d.dx;
+        const nz = c.z + d.dz;
+        if (inBounds(nx, nz) && state.grid[tileIndex(nx, nz)]) continue;
+        const para = new THREE.Mesh(new THREE.BoxGeometry(T + 0.16, 0.36, 0.24), this.extStuccoMat);
+        para.position.set(w.x + d.ox, roofY + 0.24, w.z + d.oz);
+        para.rotation.y = d.rot;
+        para.castShadow = true;
+        this.roofGroup.add(para);
+
+        const cap = new THREE.Mesh(new THREE.BoxGeometry(T + 0.18, 0.06, 0.28), this.extDarkFrameMat);
+        cap.position.set(w.x + d.ox, roofY + 0.44, w.z + d.oz);
+        cap.rotation.y = d.rot;
+        this.roofGroup.add(cap);
+      }
+    }
+
+    // Architectural Glass Skylight Atrium over Reception Hub
+    if (skylightTiles.size) {
+      let sx = 0; let sz = 0;
+      for (const idx of skylightTiles) {
+        const w = gridToWorld(idx % GRID.SIZE, Math.floor(idx / GRID.SIZE));
+        sx += w.x; sz += w.z;
+      }
+      sx /= skylightTiles.size; sz /= skylightTiles.size;
+      const skyW = skylightTiles.size >= 4 ? T * 2 : T;
+      const skyD = skylightTiles.size >= 4 ? T * 2 : T;
+      const frame = new THREE.Mesh(new THREE.BoxGeometry(skyW + 0.22, 0.26, skyD + 0.22), this.extDarkFrameMat);
+      frame.position.set(sx, roofY + 0.14, sz);
+      this.roofGroup.add(frame);
+
+      const glassMat = new THREE.MeshStandardMaterial({
+        color: '#bae6fd', emissive: '#fef08a', emissiveIntensity: 0.15, roughness: 0.12, metalness: 0.2, transparent: true, opacity: 0.72,
+      });
+      this.campusGlowMats.push(glassMat);
+      const pane = new THREE.Mesh(new THREE.BoxGeometry(skyW - 0.12, 0.14, skyD - 0.12), glassMat);
+      pane.position.set(sx, roofY + 0.26, sz);
+      this.roofGroup.add(pane);
+    }
+
+    // Clean aligned 2x3 Architectural Solar Panel Array mounted on aluminum rails on Meeting/Dev roof
+    const solarZone = allBuilt.filter((c) => c.rm === 'meeting');
+    if (solarZone.length >= 6) {
+      let minX = 99; let maxX = -1; let minZ = 99; let maxZ = -1;
+      for (const c of solarZone) {
+        minX = Math.min(minX, c.x); maxX = Math.max(maxX, c.x);
+        minZ = Math.min(minZ, c.z); maxZ = Math.max(maxZ, c.z);
+      }
+      const cx = (minX + maxX) / 2;
+      const cz = (minZ + maxZ) / 2;
+      const centerW = gridToWorld(cx, cz);
+      for (let row = 0; row < 2; row++) {
+        const rz = centerW.z + (row - 0.5) * 1.65;
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(4.5, 0.08, 0.14), this.extDarkFrameMat);
+        rail.position.set(centerW.x, roofY + 0.12, rz);
+        this.roofGroup.add(rail);
+        for (let col = 0; col < 3; col++) {
+          const rx = centerW.x + (col - 1) * 1.48;
+          const panel = new THREE.Mesh(new THREE.BoxGeometry(1.32, 0.05, 1.1), this.solarMat);
+          panel.position.set(rx, roofY + 0.28, rz);
+          panel.rotation.x = 0.24;
+          panel.castShadow = true;
+          this.roofGroup.add(panel);
+        }
+      }
+    }
+
+    // Sleek Architectural Rooftop HVAC Penthouse & Sky-Garden Planters on CEO/Sales wings
+    const ceoCell = allBuilt.find((c) => c.rm === 'ceo');
+    if (ceoCell) {
+      const w = gridToWorld(ceoCell.x + 1, ceoCell.z + 1);
+      const hvac = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.85, 1.5), this.plinthGraniteMat);
+      hvac.position.set(w.x, roofY + 0.48, w.z);
+      hvac.castShadow = true;
+      this.roofGroup.add(hvac);
+      for (const fx of [-0.52, 0.52]) {
+        const fan = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.12, 12), this.extDarkFrameMat);
+        fan.position.set(w.x + fx, roofY + 0.92, w.z);
+        this.roofGroup.add(fan);
+      }
+    }
+
+    // Illuminated 3D Rooftop Sign overlooking Thuy Van Boulevard & Bai Sau!
+    const entW = gridToWorld(entrance.x + (entrance.span - 1) * 0.5, entrance.z);
+    const roofSignTex = makeFasciaSignTexture(state.companyName || 'Third’s Studio', 'VŨNG TÀU · COASTAL TECH HQ');
+    const roofSignMat = new THREE.MeshStandardMaterial({
+      map: roofSignTex, emissive: '#ffffff', emissiveMap: roofSignTex, emissiveIntensity: 0.28, roughness: 0.35,
+    });
+    this.campusGlowMats.push(roofSignMat);
+    const roofSign = new THREE.Mesh(new THREE.BoxGeometry(4.6, 1.05, 0.18), roofSignMat);
+    roofSign.position.set(entW.x, roofY + 0.96, entW.z + T / 2 - 0.16);
+    roofSign.castShadow = true;
+    this.roofGroup.add(roofSign);
+  }
+
+  // --- Dynamic Landscaped Corporate Campus (auto-clears whenever player expands rooms!) ---
+
+  rebuildCampusGrounds(state) {
+    disposeGroup(this.campusGroup);
+
+    const entrance = findMainEntrance(state);
+    const entLeft = gridToWorld(entrance.x, entrance.z);
+    const entRight = gridToWorld(entrance.x + entrance.span - 1, entrance.z);
+    const entX = (entLeft.x + entRight.x) / 2;
+    const entEdgeZ = entLeft.z + T / 2;
+
+    const usedExterior = new Set();
+    const markUsed = (x0, z0, x1, z1) => {
+      for (let z = z0; z <= z1; z++) {
+        for (let x = x0; x <= x1; x++) usedExterior.add(`${x},${z}`);
+      }
+    };
+
+    const addBollard = (wx, wz) => {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 0.62, 8), this.extDarkFrameMat);
+      post.position.set(wx, CAMPUS_Y + 0.31, wz);
+      post.castShadow = true;
+      this.campusGroup.add(post);
+      const glow = new THREE.MeshStandardMaterial({
+        color: '#fef3c7', emissive: '#fbbf24', emissiveIntensity: 0.25, roughness: 0.2,
+      });
+      this.campusGlowMats.push(glow);
+      const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.14, 8), glow);
+      lamp.position.set(wx, CAMPUS_Y + 0.56, wz);
+      this.campusGroup.add(lamp);
+    };
+
+    // 1. Grand Travertine Main Entrance Promenade connecting Main Glass Doors straight to Thuy Van Sidewalk!
+    const walkStartZ = Math.min(15.2, entEdgeZ + 0.35);
+    const walkEndZ = 15.6;
+    if (walkEndZ > walkStartZ + 0.4) {
+      const walkLen = walkEndZ - walkStartZ;
+      const walkW = Math.max(3.8, entrance.span * T + 1.0);
+      const walkCenterZ = (walkStartZ + walkEndZ) / 2;
+
+      // Dark granite border + warm travertine walkway slab
+      const curb = new THREE.Mesh(new THREE.BoxGeometry(walkW + 0.36, 0.03, walkLen), this.plinthGraniteMat);
+      curb.position.set(entX, CAMPUS_Y + 0.015, walkCenterZ);
+      curb.receiveShadow = true;
+      this.campusGroup.add(curb);
+
+      const pave = new THREE.Mesh(new THREE.BoxGeometry(walkW, 0.042, walkLen), this.paverWalkMat);
+      pave.position.set(entX, CAMPUS_Y + 0.022, walkCenterZ);
+      pave.receiveShadow = true;
+      this.campusGroup.add(pave);
+
+      // Garden bollard lights lining the entrance promenade
+      for (let bz = walkStartZ + 1.8; bz < walkEndZ - 0.6; bz += 2.6) {
+        addBollard(entX - walkW / 2 - 0.32, bz);
+        addBollard(entX + walkW / 2 + 0.32, bz);
+      }
+
+      // Mark strictly the central promenade tiles occupied so flanking reflecting pool & patio fit cleanly!
+      for (let gz = entrance.z + 1; gz < GRID.SIZE; gz++) {
+        for (let gx = entrance.x; gx < entrance.x + entrance.span; gx++) {
+          usedExterior.add(`${gx},${gz}`);
+        }
+      }
+    }
+
+    // 2. Architectural Perimeter Campus Border Wall & Clipped Hedges (outside 18x18 grid at +/-15.05)
+    // Leaves crisp openings at South Pedestrian Promenade (entX +/- 2.4) and East Parking Driveway (Z = 4.6..9.8)!
+    const addPerimeterSegment = (x0, z0, x1, z1) => {
+      const len = Math.hypot(x1 - x0, z1 - z0);
+      if (len < 0.8) return;
+      const cx = (x0 + x1) / 2;
+      const cz = (z0 + z1) / 2;
+      const rot = Math.atan2(x1 - x0, z1 - z0) - Math.PI / 2;
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(len, 0.38, 0.34), this.extStuccoMat);
+      wall.position.set(cx, CAMPUS_Y + 0.19, cz);
+      wall.rotation.y = rot;
+      wall.castShadow = true;
+      wall.receiveShadow = true;
+      this.campusGroup.add(wall);
+
+      const hedge = new THREE.Mesh(new THREE.BoxGeometry(len - 0.25, 0.36, 0.42), this.hedgeMat);
+      hedge.position.set(cx, CAMPUS_Y + 0.52, cz);
+      hedge.rotation.y = rot;
+      hedge.castShadow = true;
+      this.campusGroup.add(hedge);
+    };
+
+    const B = 15.05;
+    const southGapL = Math.max(-B + 1.5, entX - 2.6);
+    const southGapR = Math.min(B - 1.5, entX + 2.6);
+    // South perimeter (split cleanly around Main Entrance Promenade)
+    addPerimeterSegment(-B, B, southGapL, B);
+    addPerimeterSegment(southGapR, B, B, B);
+    // North & West continuous low hedge walls
+    addPerimeterSegment(-B, -B, B, -B);
+    addPerimeterSegment(-B, -B, -B, B);
+    // East perimeter (split cleanly around Parking Driveway at Z = 4.6 .. 9.8!)
+    addPerimeterSegment(B, -B, B, 4.6);
+    addPerimeterSegment(B, 9.8, B, B);
+
+    // Architectural corner stone pilasters
+    for (const [px, pz] of [[-B, -B], [B, -B], [-B, B], [B, B], [southGapL, B], [southGapR, B], [B, 4.6], [B, 9.8]]) {
+      const pil = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.92, 0.56), this.extStuccoMat);
+      pil.position.set(px, CAMPUS_Y + 0.46, pz);
+      pil.castShadow = true;
+      this.campusGroup.add(pil);
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.1, 0.62), this.extDarkFrameMat);
+      cap.position.set(px, CAMPUS_Y + 0.96, pz);
+      this.campusGroup.add(cap);
+    }
+
+    // 3. Corporate Stone Monument Sign at South-West Campus Entrance!
+    const monGroup = new THREE.Group();
+    const monX = Math.max(-13.2, southGapL - 2.6);
+    monGroup.position.set(monX, CAMPUS_Y, 14.3);
+    const monBase = new THREE.Mesh(new THREE.BoxGeometry(3.5, 0.34, 0.72), this.plinthGraniteMat);
+    monBase.position.y = 0.17;
+    monBase.castShadow = true;
+    monGroup.add(monBase);
+    const monBody = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.15, 0.46), this.extStuccoMat);
+    monBody.position.y = 0.92;
+    monBody.castShadow = true;
+    monGroup.add(monBody);
+    const monTex = makeSignTexture(
+      (state.companyName || 'THIRD’S STUDIO').toUpperCase().slice(0, 16),
+      '188 THÙY VÂN · TP. VŨNG TÀU',
+      '#1e293b',
+      '#fbbf24',
+    );
+    const monSignMat = new THREE.MeshStandardMaterial({
+      map: monTex, emissive: '#ffffff', emissiveMap: monTex, emissiveIntensity: 0.18, roughness: 0.35,
+    });
+    this.campusGlowMats.push(monSignMat);
+    const monPlaque = new THREE.Mesh(new THREE.BoxGeometry(2.85, 0.88, 0.06), monSignMat);
+    monPlaque.position.set(0, 0.94, 0.25);
+    monGroup.add(monPlaque);
+    this.campusGroup.add(monGroup);
+
+    // 4. Dynamic Employee Parking Lot & Shaded Motorbike Bay (East unbuilt campus zone connected to Hoang Hoa Tham!)
+    const parkingCars = ['car/sedan', 'car/suv', 'car/hatchback-sports', 'car/sedan-sports'];
+    const stripeMat = new THREE.MeshBasicMaterial({ color: '#f8fafc' });
+
+    // Main East driveway pad (tiles x=15..17, z=12..14 -> Z = 4.8 .. 9.6, connecting to East apron at Z=7.2!)
+    if (isRectEmpty(state, 15, 12, 17, 14)) {
+      const pad = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.04, 4.8), this.asphaltMat);
+      pad.position.set(12.6, CAMPUS_Y + 0.02, 7.2);
+      pad.receiveShadow = true;
+      this.campusGroup.add(pad);
+      markUsed(15, 12, 17, 14);
+
+      // Upper Parking Bays (tiles x=15..17, z=8..11 -> Z = -1.6 .. 4.8)
+      if (isRectEmpty(state, 15, 8, 17, 11)) {
+        const upperLot = new THREE.Mesh(new THREE.BoxGeometry(4.8, 0.04, 6.4), this.asphaltMat);
+        upperLot.position.set(12.0, CAMPUS_Y + 0.02, 1.6);
+        upperLot.receiveShadow = true;
+        this.campusGroup.add(upperLot);
+        markUsed(15, 8, 17, 11);
+
+        // 2 neat perpendicular stalls with parked employee cars
+        const stallZs = [0.2, 2.8];
+        stallZs.forEach((sz, idx) => {
+          const line = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 0.1), stripeMat);
+          line.rotation.x = -Math.PI / 2;
+          line.position.set(12.0, CAMPUS_Y + 0.045, sz - 1.25);
+          this.campusGroup.add(line);
+
+          const stop = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.12, 1.4), this.slabEdgeMat);
+          stop.position.set(10.35, CAMPUS_Y + 0.08, sz);
+          this.campusGroup.add(stop);
+
+          const car = cloneCityAsset(parkingCars[idx], 0.98);
+          if (car) {
+            car.position.set(12.05, CAMPUS_Y + 0.04, sz);
+            car.rotation.y = -Math.PI / 2;
+            this.campusGroup.add(car);
+          }
+        });
+      }
+
+      // Lower South-East Parking Court (tiles x=12..17, z=15..16 -> X = 4.8..14.8, Z = 9.4..14.2)
+      if (isRectEmpty(state, 12, 15, 17, 16)) {
+        const lowerLot = new THREE.Mesh(new THREE.BoxGeometry(10.0, 0.04, 4.8), this.asphaltMat);
+        lowerLot.position.set(9.8, CAMPUS_Y + 0.02, 11.8);
+        lowerLot.receiveShadow = true;
+        this.campusGroup.add(lowerLot);
+        markUsed(12, 15, 17, 16);
+
+        // Seamless connector pad between driveway and lower lot (zero seam gap!)
+        if (isRectEmpty(state, 12, 12, 14, 14)) {
+          const conn = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.04, 4.8), this.asphaltMat);
+          conn.position.set(7.4, CAMPUS_Y + 0.02, 7.2);
+          conn.receiveShadow = true;
+          this.campusGroup.add(conn);
+          markUsed(12, 12, 14, 14);
+        }
+
+        // 2 vertical stalls with parked cars + shaded bike/scooter shelter grounded on concrete bay pad
+        [6.6, 9.2].forEach((sx, idx) => {
+          const line = new THREE.Mesh(new THREE.PlaneGeometry(0.1, 3.2), stripeMat);
+          line.rotation.x = -Math.PI / 2;
+          line.position.set(sx - 1.25, CAMPUS_Y + 0.046, 11.4);
+          this.campusGroup.add(line);
+          const car = cloneCityAsset(parkingCars[idx + 2], 0.98);
+          if (car) {
+            car.position.set(sx, CAMPUS_Y + 0.042, 11.4);
+            car.rotation.y = Math.PI;
+            this.campusGroup.add(car);
+          }
+        });
+
+        // Sleek shaded motorbike/bike rack canopy seated squarely on concrete pad inside lowerLot!
+        const shed = new THREE.Group();
+        shed.position.set(12.6, CAMPUS_Y + 0.042, 11.6);
+        const shedBase = new THREE.Mesh(new THREE.BoxGeometry(3.1, 0.05, 2.5), this.slabEdgeMat);
+        shedBase.position.y = 0.025;
+        shedBase.receiveShadow = true;
+        shed.add(shedBase);
+        const roof = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.08, 2.2), this.extDarkFrameMat);
+        roof.position.y = 1.68;
+        roof.rotation.x = -0.08;
+        roof.castShadow = true;
+        shed.add(roof);
+        for (const [px, pz] of [[-1.2, -0.9], [1.2, -0.9], [-1.2, 0.9], [1.2, 0.9]]) {
+          const p = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 1.68, 6), this.extDarkFrameMat);
+          p.position.set(px, 0.84, pz);
+          shed.add(p);
+        }
+        // Stylized parked scooters under rack
+        const scColors = ['#ef4444', '#0ea5e9', '#f59e0b'];
+        scColors.forEach((col, i) => {
+          const sc = new THREE.Mesh(
+            new THREE.BoxGeometry(0.36, 0.56, 1.15),
+            new THREE.MeshStandardMaterial({ color: col, roughness: 0.45 }),
+          );
+          sc.position.set(-0.75 + i * 0.75, 0.36, 0.05);
+          sc.castShadow = true;
+          shed.add(sc);
+        });
+        this.campusGroup.add(shed);
+      }
+    }
+
+    // 5. Architectural Reflecting Water Pool beside Main Promenade (tiles x=10..11, z=13..15 between walkway & parking!)
+    if (isRectEmpty(state, 10, 13, 11, 15) && !usedExterior.has('10,14') && !usedExterior.has('11,14')) {
+      const pw = { x: 3.55, z: 8.8 };
+      const rim = new THREE.Mesh(new THREE.BoxGeometry(2.15, 0.28, 3.8), this.extStuccoMat);
+      rim.position.set(pw.x, CAMPUS_Y + 0.14, pw.z);
+      rim.castShadow = true;
+      rim.receiveShadow = true;
+      this.campusGroup.add(rim);
+      const water = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.16, 3.4), this.waterMat);
+      water.position.set(pw.x, CAMPUS_Y + 0.22, pw.z);
+      this.campusGroup.add(water);
+      // Central modern stone water spout + ripple ring
+      const spout = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.26, 0.54, 10), this.plinthGraniteMat);
+      spout.position.set(pw.x, CAMPUS_Y + 0.36, pw.z);
+      this.campusGroup.add(spout);
+      const jet = new THREE.Mesh(
+        new THREE.SphereGeometry(0.22, 10, 8),
+        new THREE.MeshStandardMaterial({ color: '#e0f2fe', roughness: 0.1, transparent: true, opacity: 0.85 }),
+      );
+      jet.position.set(pw.x, CAMPUS_Y + 0.66, pw.z);
+      jet.scale.set(1.1, 0.65, 1.1);
+      this.campusGroup.add(jet);
+      markUsed(10, 13, 11, 15);
+    }
+
+    // 6. Sea-View Outdoor Café Deck / Break Courtyard (South-West tiles x=4..6, z=14..16 if empty!)
+    if (isRectEmpty(state, 4, 14, 6, 16) && !usedExterior.has('6,15')) {
+      const dw = gridToWorld(5, 15);
+      const deck = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.10, 3.8), this.deckWoodMat);
+      deck.position.set(dw.x, CAMPUS_Y + 0.05, dw.z);
+      deck.receiveShadow = true;
+      deck.castShadow = true;
+      this.campusGroup.add(deck);
+      markUsed(4, 14, 6, 16);
+
+      // 2 Outdoor coastal café tables + crisp umbrellas + chairs
+      const umbMat = new THREE.MeshStandardMaterial({ color: '#0d9488', roughness: 0.65, side: THREE.DoubleSide });
+      const topMat = new THREE.MeshStandardMaterial({ color: '#fafaf9', roughness: 0.55 });
+      for (const ox of [-1.15, 1.15]) {
+        const tx = dw.x + ox;
+        const tz = dw.z;
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 2.05, 8), this.extDarkFrameMat);
+        pole.position.set(tx, CAMPUS_Y + 1.1, tz);
+        this.campusGroup.add(pole);
+        const tableTop = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.52, 0.06, 12), topMat);
+        tableTop.position.set(tx, CAMPUS_Y + 0.78, tz);
+        tableTop.castShadow = true;
+        this.campusGroup.add(tableTop);
+        const umbrella = new THREE.Mesh(new THREE.ConeGeometry(1.05, 0.38, 8), umbMat);
+        umbrella.position.set(tx, CAMPUS_Y + 2.08, tz);
+        umbrella.castShadow = true;
+        this.campusGroup.add(umbrella);
+        for (const cz of [-0.68, 0.68]) {
+          const chair = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.44, 0.38), this.wallWoodMat);
+          chair.position.set(tx, CAMPUS_Y + 0.32, tz + cz);
+          chair.castShadow = true;
+          this.campusGroup.add(chair);
+        }
+      }
+    }
+
+    // 7. Lush Campus Lawn Trees, Coastal Corner Palms & Shrubs (strictly on clear unbuilt perimeter tiles!)
+    const candidateTrees = [
+      { gx: 1, gz: 1, kind: 'tree', sc: 0.95 },
+      { gx: 1, gz: 6, kind: 'tree', sc: 0.85 },
+      { gx: 1, gz: 11, kind: 'tree', sc: 0.88 },
+      { gx: 1, gz: 15, kind: 'palm', sc: 0.92, lean: 0.14 },
+      { gx: 5, gz: 1, kind: 'tree', sc: 0.88 },
+      { gx: 10, gz: 1, kind: 'tree', sc: 0.92 },
+      { gx: 15, gz: 1, kind: 'tree', sc: 0.96 },
+      { gx: 16, gz: 4, kind: 'tree', sc: 0.84 },
+      { gx: 16, gz: 16, kind: 'palm', sc: 0.88, lean: -0.12 },
+    ];
+    candidateTrees.forEach((t, i) => {
+      if (usedExterior.has(`${t.gx},${t.gz}`)) return;
+      if (!isCellClearOfRooms(state, t.gx, t.gz, 1)) return;
+      const wp = gridToWorld(t.gx, t.gz);
+      if (t.kind === 'palm') {
+        const palm = createPalmTree(t.sc, t.lean || 0.12);
+        palm.position.set(wp.x, CAMPUS_Y + 0.02, wp.z);
+        palm.rotation.y = i * 1.3;
+        this.campusGroup.add(palm);
+        this.campusPalms.push({ group: palm, phase: i * 1.1 });
+      } else {
+        const tree = createTropicalTree(t.sc, i);
+        tree.position.set(wp.x, CAMPUS_Y + 0.02, wp.z);
+        tree.rotation.y = i * 1.4;
+        this.campusGroup.add(tree);
+      }
+    });
   }
 
   rebuildFurniture(state) {
@@ -634,7 +1417,7 @@ export class OfficeWorld {
     const activeBubbles = new Set();
 
     const updateBubble = (id, wx, wz, bubble) => {
-      if (!bubble) return;
+      if (!bubble || !this.cutawayMode) return;
       activeBubbles.add(id);
       let el = this.bubbleEls.get(id);
       if (!el) {
@@ -669,14 +1452,12 @@ export class OfficeWorld {
       const wpos = gridToWorld(st.x, st.z);
       actor.group.position.set(wpos.x, 0.01, wpos.z);
 
-      // Smoothly interpolate facing angle
       const targetRot = st.facing || 0;
       let diff = targetRot - actor.group.rotation.y;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
       actor.group.rotation.y += diff * Math.min(1, dt * 10);
 
-      // Map simulation state to Chibi articulated actions + facial mood
       const mood = st.state === 'celebrate' || st.state === 'chatting' || st.state === 'presenting'
         ? 'excited'
         : st.energy < 32
@@ -717,7 +1498,7 @@ export class OfficeWorld {
       }
     }
 
-    // Visiting Vung Tau clients inside the HQ reception lobby
+    // Visiting Vung Tau clients entering through the Main Glass Entrance into Reception Lobby
     const aliveVis = new Set();
     for (const v of (state.visitors || [])) {
       aliveVis.add(v.id);
@@ -745,7 +1526,6 @@ export class OfficeWorld {
       }
     }
 
-    // Clean up expired Chibi bubbles
     for (const [id, el] of this.bubbleEls.entries()) {
       if (!activeBubbles.has(id)) {
         el.remove();
@@ -754,12 +1534,12 @@ export class OfficeWorld {
     }
 
     // Update selection ring position
-    if (this.selectedStaffId && this.staffActors.has(this.selectedStaffId)) {
+    if (this.cutawayMode && this.selectedStaffId && this.staffActors.has(this.selectedStaffId)) {
       const p = this.staffActors.get(this.selectedStaffId).group.position;
       this.selectRing.position.set(p.x, 0.05, p.z);
       this.selectRing.scale.setScalar(1 + Math.sin(timeSec * 5) * 0.06);
       this.selectRing.visible = true;
-    } else if (this.selectedFurnId && this.furnMeshes.has(this.selectedFurnId)) {
+    } else if (this.cutawayMode && this.selectedFurnId && this.furnMeshes.has(this.selectedFurnId)) {
       const p = this.furnMeshes.get(this.selectedFurnId).position;
       this.selectRing.position.set(p.x, 0.05, p.z);
       this.selectRing.scale.setScalar(1.4 + Math.sin(timeSec * 4) * 0.05);
@@ -779,13 +1559,12 @@ export class OfficeWorld {
       this.popupLayer.appendChild(el);
       this.activePopups.push({
         el,
-        pos: new THREE.Vector3(wp.x, 2.05, wp.z),
+        pos: new THREE.Vector3(wp.x, this.cutawayMode ? 2.05 : 3.6, wp.z),
         age: 0,
         maxAge: 1.5,
       });
     }
 
-    // Animate & project floating popups
     for (let i = this.activePopups.length - 1; i >= 0; i--) {
       const p = this.activePopups[i];
       p.age += dt;
@@ -804,7 +1583,6 @@ export class OfficeWorld {
       p.el.style.opacity = String(t < 0.7 ? 1 : (1 - t) / 0.3);
     }
 
-    // Blink server rack LEDs
     for (const led of this.animatedLeds) {
       const pulse = 0.55 + 0.65 * Math.sin(timeSec * 4.5 + led.phase);
       led.mat.emissiveIntensity = Math.max(0.15, pulse);
@@ -860,10 +1638,7 @@ export class OfficeWorld {
   }
 
   clearDragPreview() {
-    while (this.dragPreviewGroup.children.length) {
-      const c = this.dragPreviewGroup.children.pop();
-      if (c.geometry) c.geometry.dispose();
-    }
+    disposeGroup(this.dragPreviewGroup);
   }
 
   updateRoomDragPreview(x0, z0, x1, z1) {
@@ -909,7 +1684,6 @@ export class OfficeWorld {
     this.pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
     this.raycaster.setFromCamera(this.pointer, this.camera);
 
-    // 1. Check staff first
     const staffHits = this.raycaster.intersectObjects(this.staffGroup.children, true);
     if (staffHits.length) {
       let cur = staffHits[0].object;
@@ -917,7 +1691,6 @@ export class OfficeWorld {
       if (cur?.userData.staffId) return { kind: 'staff', id: cur.userData.staffId };
     }
 
-    // 2. Check furniture
     const furnHits = this.raycaster.intersectObjects(this.furnGroup.children, true);
     if (furnHits.length) {
       let cur = furnHits[0].object;
@@ -1002,7 +1775,7 @@ export class OfficeWorld {
       if (!this.pointerDownPos || e.button !== 0) return;
       const moved = Math.hypot(e.clientX - this.pointerDownPos.x, e.clientY - this.pointerDownPos.y);
       this.pointerDownPos = null;
-      if (moved > 7) return; // Was orbiting/panning
+      if (moved > 7) return;
 
       const cell = this.getCellFromEvent(e);
 
@@ -1041,6 +1814,11 @@ export class OfficeWorld {
     }
     this.syncStaff(state, dt, timeSec);
     if (this.vungTau) this.vungTau.update(dt, timeSec, state.speed);
+    for (const palm of this.campusPalms) {
+      if (palm.group.userData.crown) {
+        palm.group.userData.crown.rotation.z = Math.sin(timeSec * 1.3 + palm.phase) * 0.04;
+      }
+    }
     this.controls.update();
     this.renderer.render(this.scene, this.camera);
   }
