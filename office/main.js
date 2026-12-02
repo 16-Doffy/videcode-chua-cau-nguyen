@@ -4,7 +4,7 @@ import {
   paintRoomRect, clearRoomCell, placeFurniture, removeFurniture,
   hireStaff, trainStaff, boostStaff, fireStaff,
   commandStaffGoTo, commandStaffCoffee, commandStaffPresent, commandStaffServer, commandStaffChat,
-  acceptContract, cancelContract, pushToast,
+  acceptContract, cancelContract, buyOrUpgradeProperty, upgradeHqFloor, pushToast,
 } from './sim.js';
 import { buildShowcaseOffice, buildStartupOffice } from './showcase.js';
 import { OfficeWorld, gridToWorld } from './world.js';
@@ -69,6 +69,15 @@ const world = new OfficeWorld(worldContainer, popupLayer, {
     } else if (hit.kind === 'furniture') {
       world.setSelection({ furnId: hit.id });
       ui.setInspected({ kind: 'furniture', id: hit.id });
+    } else if (hit.kind === 'property') {
+      world.setSelection({ propertyId: hit.id });
+      world.focusProperty(hit.id);
+      ui.setInspected({ kind: 'property', id: hit.id });
+    } else if (hit.kind === 'hq') {
+      world.setSelection({});
+      ui.setInspected(null);
+      world.resetCamera(true);
+      pushToast(state, 'Đã vào chế độ mặt cắt nội thất Trụ sở chính!', 'info');
     }
   },
   onCommandGoTo(staffId, x, z) {
@@ -173,6 +182,48 @@ ui = new OfficeUI({
   onCancelContract(uid) {
     cancelContract(state, uid);
     saveState(state);
+  },
+  onBuyProperty(propId) {
+    const res = buyOrUpgradeProperty(state, propId);
+    if (!res.ok && res.reason) pushToast(state, res.reason, 'warn');
+    saveState(state);
+    ui.update(state);
+  },
+  onUpgradeHq() {
+    const res = upgradeHqFloor(state);
+    if (!res.ok && res.reason) {
+      pushToast(state, res.reason, 'warn');
+      return;
+    }
+    // Frame the newly constructed multi-story HQ exterior cleanly so the player immediately sees the new floor!
+    world.cutawayMode = false;
+    world.isCityOverview = true;
+    world.lastZoomZone = 'far';
+    world.syncCutawayButton();
+    const cityBtn = document.getElementById('cam-city');
+    if (cityBtn) cityBtn.setAttribute('aria-pressed', 'true');
+    world.controls.target.set(0, 2.2, 0.5);
+    world.applyIsoAngle(0, 0.46);
+    state.dirtyWorld = true;
+    saveState(state);
+    ui.update(state);
+  },
+  onFocusProperty(propId) {
+    ui.closeDrawer();
+    world.setSelection({ propertyId: propId });
+    world.focusProperty(propId);
+    ui.setInspected({ kind: 'property', id: propId });
+  },
+  onFocusCityView() {
+    world.setSelection({});
+    ui.setInspected(null);
+    world.focusCityView();
+  },
+  onEnterHq() {
+    world.setSelection({});
+    ui.setInspected(null);
+    ui.closeDrawer();
+    world.resetCamera(true);
   },
   onFocusStaff(id) {
     const st = state.staff.find((x) => x.id === id);
