@@ -6,6 +6,7 @@ import { createUI } from './ui.js';
 import { loadManifest, preload } from './models3d.js';
 import { SPECIES } from './data.js';
 import { buildShowcase } from './showcase.js';
+import { audio } from '../shared/audio.js';
 
 const $ = (s) => document.querySelector(s);
 // Admin mode (zoo/?admin) tests the game with everything free and unlocked, on its own save.
@@ -25,22 +26,91 @@ let world = null; let ui = null;
 function onEvent(type, d) {
   if (!world || !ui) return;
   switch (type) {
-    case 'toast': ui.toast(d.text, d.kind); break;
-    case 'income': if (d.amount > 0) ui.floatText(`+${d.amount.toLocaleString('vi-VN')}`); break;
-    case 'paths': world.rebuildPaths(); break;
-    case 'habitats': world.rebuildHabitats(); break;
-    case 'habitat': world.buildHabitat(d.id); break;
-    case 'item-add': world.addItem(d.hab, d.item); break;
-    case 'item-remove': world.removeItem(d.hab, d.id); break;
-    case 'terrain': world.terrainChanged(); break;
-    case 'litter': world.litterChanged(); break;
-    case 'facilities': world.rebuildFacilities(); break;
-    case 'animal-add': world.addAnimal(d.animal); break;
+    case 'toast':
+      ui.toast(d.text, d.kind);
+      if (d.kind === 'warn') audio.play('warn');
+      else if (d.kind === 'good') audio.play('success');
+      break;
+    case 'income':
+      if (d.amount > 0) {
+        ui.floatText(`+${d.amount.toLocaleString('vi-VN')}`);
+        audio.play('coin');
+      }
+      break;
+    case 'paths':
+      world.rebuildPaths();
+      audio.play('build');
+      break;
+    case 'habitats':
+      world.rebuildHabitats();
+      audio.play('build');
+      break;
+    case 'habitat': {
+      world.buildHabitat(d.id);
+      const h = sim.habById(d.id);
+      if (h) {
+        const c = sim.hInfo(h).centre;
+        world.vfx.burstConfetti(c[0], 0.8, c[1], 24);
+      }
+      audio.play('upgrade');
+      break;
+    }
+    case 'item-add':
+      world.addItem(d.hab, d.item);
+      if (d.item.type === 'pool' || d.item.type === 'bigpool' || d.item.type === 'trough_water') {
+        world.vfx.burstSplash(d.item.x, 0.2, d.item.z, 14);
+        audio.play('splash');
+      } else {
+        world.vfx.burstDust(d.item.x, 0.2, d.item.z, 14);
+        audio.play('build');
+      }
+      break;
+    case 'item-remove':
+      world.removeItem(d.hab, d.id);
+      audio.play('demolish');
+      break;
+    case 'terrain':
+      world.terrainChanged();
+      break;
+    case 'litter':
+      world.litterChanged();
+      break;
+    case 'facilities':
+      world.rebuildFacilities();
+      audio.play('build');
+      break;
+    case 'animal-add': {
+      world.addAnimal(d.animal);
+      const h = sim.habById(d.animal.hab);
+      if (h) {
+        const c = sim.hInfo(h).centre;
+        world.vfx.burstConfetti(c[0], 1.0, c[1], d.animal.age === 0 ? 32 : 16);
+      }
+      audio.play(d.animal.age === 0 ? 'success' : 'pop');
+      break;
+    }
     case 'animal-remove': world.removeAnimal(d.id); break;
-    case 'animal-move': world.moveAnimal(d.animal); break;
-    case 'escaped': world.setEscaped(d.id, true); break;
-    case 'recaptured': world.setEscaped(d.id, false); break;
-    case 'keeper': world.keeperVisit(d.hab); break;
+    case 'animal-move': world.moveAnimal(d.animal); audio.play('pop'); break;
+    case 'escaped': world.setEscaped(d.id, true); audio.play('alert'); break;
+    case 'recaptured': world.setEscaped(d.id, false); audio.play('success'); break;
+    case 'keeper': {
+      world.keeperVisit(d.hab);
+      const h = sim.habById(d.hab);
+      if (h) {
+        const c = sim.hInfo(h).centre;
+        world.vfx.burstSparkle(c[0], 0.6, c[1], '#22c55e', 14);
+      }
+      audio.play('pop');
+      break;
+    }
+    case 'weather':
+      world.setWeather(d.weather);
+      audio.setRain(d.weather === 'rain');
+      ui.renderHud();
+      break;
+    case 'event':
+      ui.renderHud();
+      break;
     case 'day': world.refreshGrowth(); break;
     default: break;
   }
@@ -73,6 +143,8 @@ addEventListener('visibilitychange', () => { if (document.hidden) save(); });
     onShowcase: () => { saving = false; store.clear(); location.href = location.pathname + (ADMIN ? '?admin' : ''); },
   });
   world.buildAll(); world.resize();
+  audio.setAmbient('zoo');
+  audio.setRain(sim.state.weather === 'rain');
 
   // A tap that did not turn into a drag picks what is under it; while placing, the pointer moves the placing box.
   const canvas = world.renderer.domElement; let down = null; let hoverAt = 0;

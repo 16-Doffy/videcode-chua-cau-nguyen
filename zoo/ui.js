@@ -5,6 +5,10 @@ import {
   RESEARCH, RESEARCH_ORDER, BOARD_COST, GOALS, PATH_COST,
 } from './data.js';
 import { NEED_LABELS, GUEST_NEEDS } from './sim.js';
+import { audio } from '../shared/audio.js';
+
+const WEATHER_LABELS = { sunny: '☀️ Nắng', cloudy: '⛅ Mây', rain: '🌧️ Mưa' };
+const WEATHER_ORDER = ['sunny', 'cloudy', 'rain'];
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -456,7 +460,36 @@ export function createUI({ sim, world, onReset, onShowcase }) {
     $('#stars').innerHTML = [1, 2, 3, 4, 5].map((k) => `<i class="${s >= k ? 'on' : s >= k - 0.5 ? 'half' : ''}">★</i>`).join('');
     $('#stars').setAttribute('aria-label', `Đánh giá ${s.toFixed(1)} trên 5 sao`);
     document.querySelectorAll('[data-speed]').forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.speed) === S().speed)));
+    const wBtn = $('#zoo-weather');
+    if (wBtn) wBtn.textContent = WEATHER_LABELS[S().weather || 'sunny'] || WEATHER_LABELS.sunny;
+    const mBtn = $('#zoo-mute');
+    if (mBtn) {
+      const muted = audio.isMuted();
+      mBtn.textContent = muted ? '🔇' : '🔊';
+      mBtn.setAttribute('aria-pressed', String(muted));
+    }
+    const evEl = $('#event-pill');
+    if (evEl) {
+      const ev = S().event;
+      if (ev) {
+        evEl.hidden = false;
+        evEl.textContent = `✨ ${ev.title} (${ev.daysLeft} ngày) — ${ev.desc}`;
+      } else {
+        evEl.hidden = true;
+      }
+    }
   }
+  $('#zoo-weather')?.addEventListener('click', () => {
+    const cur = S().weather || 'sunny';
+    const next = WEATHER_ORDER[(WEATHER_ORDER.indexOf(cur) + 1) % WEATHER_ORDER.length];
+    sim.actions.setWeather(next);
+    audio.play('click');
+    renderHud();
+  });
+  $('#zoo-mute')?.addEventListener('click', () => {
+    audio.toggleMute();
+    renderHud();
+  });
   document.querySelectorAll('[data-speed]').forEach((b) => b.addEventListener('click', () => { S().speed = Number(b.dataset.speed); renderHud(); }));
   const toasts = $('#toasts');
   function toast(text, kind = '') { const el = document.createElement('div'); el.className = `toast ${kind}`; el.textContent = text; toasts.prepend(el); setTimeout(() => el.classList.add('out'), 4600); setTimeout(() => el.remove(), 5200); while (toasts.children.length > 4) toasts.lastChild.remove(); }

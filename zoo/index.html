@@ -24,6 +24,10 @@
     <div class="stat"><small>Đánh giá</small><b id="stars" class="stars" role="img"></b></div>
     <div class="stat"><small>Thời gian</small><b id="day">Ngày 1</b></div>
   </div>
+  <div class="hud-tools" role="group" aria-label="Thời tiết và âm thanh">
+    <button id="zoo-weather" class="hud-pill" title="Đổi thời tiết: Nắng / Mây / Mưa nhiệt đới">☀️ Nắng</button>
+    <button id="zoo-mute" class="hud-pill" aria-pressed="false" title="Bật / tắt âm thanh">🔊</button>
+  </div>
   <div class="speed" role="group" aria-label="Tốc độ">
     <button data-speed="0" aria-pressed="false" title="Tạm dừng">❚❚</button>
     <button data-speed="1" aria-pressed="true">1×</button>
@@ -47,6 +51,7 @@
   <button data-drawer="zoo">Bách khoa thú</button>
   <button id="heat" aria-pressed="false" title="Tô màu khách theo mức vui">Cảm xúc khách</button>
 </nav>
+<div id="event-pill" class="event-pill" hidden aria-live="polite"></div>
 <aside id="drawer" class="drawer" hidden aria-live="polite"></aside>
 <div id="mode" class="mode" hidden></div>
 

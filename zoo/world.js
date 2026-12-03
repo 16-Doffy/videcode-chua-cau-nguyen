@@ -3,8 +3,15 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { OrbitControls } from './vendor/OrbitControls.js';
 import { MAP, ENTRANCE, PATH_WIDTH, TERRAIN, SPECIES_BY_ID, ITEMS, BARRIERS, FACILITIES, DAY_SECONDS } from './data.js';
-import { makeAnimal, acacia, pine, person, itemModel, facilityModel, boardModel, mat } from './models3d.js';
+import { makeAnimal, acacia, pine, person, itemModel, facilityModel, boardModel, mat, waterMaterials } from './models3d.js';
 import { randomInPoly, edges, nearestOnSegment, pointInPoly } from './geom.js';
+import {
+  applySkyIBL, getPbrTexture, createGlowHalo, createAnimatedWaterMaterial,
+  animateWaterMaterial, animatePersonWalk, getSharedMats,
+} from '../shared/realism.js';
+import { VfxManager, WeatherSystem } from '../shared/vfx.js';
+
+const HERD_SPECIES = new Set(['zebra', 'giraffe', 'elephant', 'penguin', 'lion']);
 
 const STAFF_LOOK = { keeper: [0x2f6b3a, 0xf2b134], vet: [0xf5f5f5, 0xd9534f], mechanic: [0xff8c42, 0x56606a], janitor: [0x1abc9c, 0x0f5f50], security: [0x1f2f4f, 0x111111] };
 const SHIRTS = [0xe94b5b, 0x3a7bd5, 0xf2b134, 0x2fa36b, 0x9b59b6, 0xff8c42, 0x1abc9c];
@@ -16,22 +23,30 @@ export function createWorld(host, sim) {
   renderer.setPixelRatio(Math.min(devicePixelRatio, lowPower ? 1.5 : 2));
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.06;
   host.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0xbfe3f2);
   scene.fog = new THREE.Fog(0xbfe3f2, 90, 220);
+  applySkyIBL(renderer, scene, 'zoo_day');
+  const vfx = new VfxManager(scene, 200);
+  const weather = new WeatherSystem(scene, { area: 120, height: 42, dropCount: 560 });
+  weather.setWeather(sim.state.weather || 'sunny');
+
   const camera = new THREE.PerspectiveCamera(45, 1, 0.3, 600);
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.target.set(0, 0, 42); controls.enableDamping = true; controls.maxPolarAngle = 1.42; controls.minDistance = 5; controls.maxDistance = 170; controls.screenSpacePanning = false;
   camera.position.set(lowPower ? 0 : 26, 45, 102);
-  const hemi = new THREE.HemisphereLight(0xffffff, 0x5f7f45, 1.0); scene.add(hemi);
-  const sun = new THREE.DirectionalLight(0xfff3dc, 1.6); sun.position.set(50, 80, 35); sun.castShadow = true;
+  const hemi = new THREE.HemisphereLight(0xf6fbff, 0x5c7c44, 0.95); scene.add(hemi);
+  const sun = new THREE.DirectionalLight(0xfff4de, 1.85); sun.position.set(50, 80, 35); sun.castShadow = true;
   sun.shadow.mapSize.setScalar(lowPower ? 1024 : 2048);
+  sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.025;
   Object.assign(sun.shadow.camera, { left: -75, right: 75, top: 75, bottom: -75, near: 10, far: 220 });
   scene.add(sun); scene.add(sun.target);
 
-  // ---------- Land: painted ground in a ring of beach and sea ----------
+  // ---------- Land: painted PBR ground with subtle turf grain in a ring of beach and shimmering ocean ----------
   const N = sim.terrainSize; const texData = new Uint8Array(N * N * 4);
   const noise = new Float32Array(N * N).map(() => 0.9 + Math.random() * 0.14);
   const tex = new THREE.DataTexture(texData, N, N, THREE.RGBAFormat);
@@ -45,25 +60,49 @@ export function createWorld(host, sim) {
     }
     tex.needsUpdate = true;
   }
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(MAP.half * 2, MAP.half * 2), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.95 }));
+  const grassBump = getPbrTexture('grassBump').clone();
+  grassBump.needsUpdate = true;
+  grassBump.repeat.set(36, 36);
+  const groundMat = new THREE.MeshStandardMaterial({ map: tex, bumpMap: grassBump, bumpScale: 0.04, roughness: 0.94 });
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(MAP.half * 2, MAP.half * 2), groundMat);
   ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
-  const sea = new THREE.Mesh(new THREE.CircleGeometry(500, 48), new THREE.MeshStandardMaterial({ color: 0x5ab4dc, roughness: 0.3 })); sea.rotation.x = -Math.PI / 2; sea.position.y = -0.8; scene.add(sea);
-  const beach = new THREE.Mesh(new THREE.BoxGeometry(MAP.half * 2 + 10, 1, MAP.half * 2 + 10), mat(0xf0dca8)); beach.position.y = -0.52; scene.add(beach);
-  const cliff = new THREE.Mesh(new THREE.BoxGeometry(MAP.half * 2, 0.6, MAP.half * 2), mat(0x6b8f45)); cliff.position.y = -0.31; scene.add(cliff);
-  // Trees round the edge, outside the land you can build on.
-  for (let k = 0; k < 90; k++) {
+
+  const seaMat = createAnimatedWaterMaterial({ color: '#2b9ec4', opacity: 0.96, repeatX: 34, repeatY: 34 });
+  waterMaterials.push(seaMat);
+  const sea = new THREE.Mesh(new THREE.CircleGeometry(500, 64), seaMat);
+  sea.rotation.x = -Math.PI / 2; sea.position.y = -0.78; sea.receiveShadow = true; scene.add(sea);
+  const beach = new THREE.Mesh(new THREE.BoxGeometry(MAP.half * 2 + 12, 1, MAP.half * 2 + 12), mat(0xeed7a1, { rough: 0.92 })); beach.position.y = -0.52; beach.receiveShadow = true; scene.add(beach);
+  const cliff = new THREE.Mesh(new THREE.BoxGeometry(MAP.half * 2, 0.6, MAP.half * 2), getSharedMats().stone); cliff.position.y = -0.31; scene.add(cliff);
+
+  // Realistic multi-branch trees round the island edge, outside the buildable park.
+  for (let k = 0; k < 86; k++) {
     const side = k % 4; const t = Math.random() * 2 - 1; const edge = MAP.build + 2 + Math.random() * 3.5;
     const [x, z] = side === 0 ? [t * MAP.half, -edge] : side === 1 ? [t * MAP.half, edge] : side === 2 ? [-edge, t * MAP.half] : [edge, t * MAP.half];
-    if (side === 1 && Math.abs(x) < 9) continue;
-    const tree = Math.random() < 0.6 ? pine() : acacia(); tree.position.set(x, 0, z); tree.rotation.y = Math.random() * 6; tree.scale.setScalar(0.9 + Math.random() * 0.7); scene.add(tree);
+    if (side === 1 && Math.abs(x) < 10) continue;
+    const tree = Math.random() < 0.58 ? pine() : acacia(); tree.position.set(x, 0, z); tree.rotation.y = Math.random() * 6; tree.scale.setScalar(0.92 + Math.random() * 0.65); scene.add(tree);
   }
-  // The entrance: an arch over the start of the path and a ticket booth.
+
+  // Realistic Stone-and-Timber Safari Entrance Archway + Ticket Pavilion + Warm Lanterns!
+  const M = getSharedMats();
   const gate = new THREE.Group();
-  for (const x of [-2.8, 2.8]) { const p = new THREE.Mesh(new THREE.BoxGeometry(0.8, 4.5, 0.8), mat(0x8a5a32)); p.position.set(x, 2.25, 0); p.castShadow = true; gate.add(p); }
-  const beam = new THREE.Mesh(new THREE.BoxGeometry(7, 1.3, 0.6), mat(0x2f6b3a)); beam.position.y = 4.7; beam.castShadow = true; gate.add(beam);
-  const gateSign = label('THIRD’S ZOO', '#fff7df', 'rgba(0,0,0,0)', 40); gateSign.position.set(0, 4.7, 0.35); gate.add(gateSign);
-  const booth = new THREE.Mesh(new THREE.BoxGeometry(2, 2.2, 2), mat(0xf5ecd8)); booth.position.set(5, 1.1, 1.5); booth.castShadow = true; gate.add(booth);
-  const boothRoof = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.2, 2.4), mat(0x2f6b3a)); boothRoof.position.set(5, 2.3, 1.5); gate.add(boothRoof);
+  for (const x of [-3.1, 3.1]) {
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(1.35, 1.45, 1.35), M.stone); plinth.position.set(x, 0.72, 0); plinth.castShadow = true; plinth.receiveShadow = true; gate.add(plinth);
+    const col = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.38, 3.6, 8), M.bark); col.position.set(x, 3.1, 0); col.castShadow = true; gate.add(col);
+    const lantern = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.42, 0.32), new THREE.MeshStandardMaterial({ color: 0xfef3c7, emissive: 0xf59e0b, emissiveIntensity: 0.9, roughness: 0.25 }));
+    lantern.position.set(x * 0.84, 3.2, 0.56); gate.add(lantern);
+    const halo = createGlowHalo('#fde68a', 1.8, 0.42); halo.position.set(x * 0.84, 3.2, 0.65); gate.add(halo);
+  }
+  const beam = new THREE.Mesh(new THREE.BoxGeometry(7.8, 1.25, 0.75), M.timber); beam.position.y = 4.75; beam.castShadow = true; gate.add(beam);
+  const archRoof = new THREE.Mesh(new THREE.BoxGeometry(8.8, 0.26, 2.3), M.thatch); archRoof.position.y = 5.48; archRoof.castShadow = true; gate.add(archRoof);
+  const signBack = new THREE.Mesh(new THREE.BoxGeometry(5.8, 1.05, 0.14), mat(0x1f5130, { rough: 0.7 })); signBack.position.set(0, 4.75, 0.38); gate.add(signBack);
+  const gateSign = label('THIRD’S ZOO', '#fff7df', 'rgba(0,0,0,0)', 40); gateSign.position.set(0, 4.75, 0.48); gate.add(gateSign);
+  // Detailed Ticket Pavilion beside the arch
+  const boothBase = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.18, 2.5), M.stone); boothBase.position.set(5.4, 0.09, 1.5); boothBase.receiveShadow = true; gate.add(boothBase);
+  const booth = new THREE.Mesh(new THREE.BoxGeometry(2.15, 2.25, 2.15), mat(0xf6efe0, { rough: 0.82 })); booth.position.set(5.4, 1.22, 1.5); booth.castShadow = true; gate.add(booth);
+  const boothTrim = new THREE.Mesh(new THREE.BoxGeometry(2.22, 0.85, 2.22), M.timber); boothTrim.position.set(5.4, 0.54, 1.5); gate.add(boothTrim);
+  const boothWin = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.8, 0.1), new THREE.MeshStandardMaterial({ color: 0x3b4a59, emissive: 0xffd28a, emissiveIntensity: 0.3, roughness: 0.15, metalness: 0.2 }));
+  boothWin.position.set(5.4, 1.48, 2.58); gate.add(boothWin);
+  const boothRoof = new THREE.Mesh(new THREE.ConeGeometry(2.15, 0.95, 4), M.thatch); boothRoof.position.set(5.4, 2.82, 1.5); boothRoof.rotation.y = Math.PI / 4; boothRoof.castShadow = true; gate.add(boothRoof);
   gate.position.set(ENTRANCE.x, 0, ENTRANCE.z + 1); scene.add(gate);
 
   function label(text, color = '#14202b', bg = 'rgba(255,255,255,0.92)', px = 34) {
@@ -76,9 +115,13 @@ export function createWorld(host, sim) {
     return new THREE.Mesh(new THREE.PlaneGeometry(c.width * s, c.height * s), new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false }));
   }
 
-  // ---------- Paths ----------
+  // ---------- Paths (textured stone pavers with raised kerb) ----------
   const pathGroup = new THREE.Group(); scene.add(pathGroup);
-  const pathMat = mat(0xd9cfb9); const kerbMat = mat(0xb8ac94);
+  const paverTex = getPbrTexture('paver').clone();
+  paverTex.needsUpdate = true;
+  paverTex.repeat.set(1, 3);
+  const pathMat = new THREE.MeshStandardMaterial({ map: paverTex, bumpMap: paverTex, bumpScale: 0.025, roughness: 0.84 });
+  const kerbMat = M.stone;
   function rebuildPaths() {
     pathGroup.clear();
     const nodes = new Map();
@@ -144,6 +187,23 @@ export function createWorld(host, sim) {
   const animalViews = new Map();
   const growth = (a) => { const sp = SPECIES_BY_ID[a.species]; return 1.3 * (a.age >= sp.adult ? 1 : 0.5 + 0.5 * (a.age / sp.adult)); };
   const habOf = (a) => sim.habById(a.hab);
+  const SWIMMERS = new Set(['penguin', 'elephant', 'bear']);
+  function inPool(h, x, z, pad = 0.35) {
+    if (!h) return false;
+    for (const it of h.items) {
+      if (it.type !== 'pool' && it.type !== 'bigpool') continue;
+      const d = ITEMS[it.type];
+      if (Math.abs(x - it.x) < d.w / 2 + pad && Math.abs(z - it.z) < d.d / 2 + pad) return true;
+    }
+    return false;
+  }
+  function pickDrySpot(h, spId) {
+    for (let tries = 0; tries < 10; tries++) {
+      const p = randomInPoly(h.pts, 1.3);
+      if (SWIMMERS.has(spId) || !inPool(h, p[0], p[1])) return p;
+    }
+    return randomInPoly(h.pts, 1.3);
+  }
   function spotFor(v) {
     const h = habOf(v.a); if (!h) return { pos: [v.model.group.position.x, v.model.group.position.z], kind: 'idle' };
     const night = (sim.state.time % DAY_SECONDS) / DAY_SECONDS > 0.8;
@@ -171,12 +231,16 @@ export function createWorld(host, sim) {
         return { pos: [it.x + (Math.random() - 0.5) * 1.2, it.z + (Math.random() - 0.5) * 1.2], kind: 'plant' };
       }
     }
-    // FSM: Thirsty -> seek water trough or pool
-    if (needs.water < 45 || Math.random() < 0.28) {
+    // FSM: Thirsty -> seek water edge (never stand in middle of deep pond for dry land species!)
+    if (needs.water < 45 || Math.random() < 0.22) {
       const waters = h.items.filter((it) => ITEMS[it.type]?.kind === 'water');
       if (waters.length) {
         const it = waters[Math.floor(Math.random() * waters.length)];
-        return { pos: [it.x + (Math.random() - 0.5) * 1.5, it.z + (Math.random() - 0.5) * 1.5], kind: 'water' };
+        const d = ITEMS[it.type];
+        const edge = SWIMMERS.has(v.a.species)
+          ? [it.x + (Math.random() - 0.5) * 1.2, it.z + (Math.random() - 0.5) * 1.2]
+          : [it.x + (Math.random() < 0.5 ? -1 : 1) * (d.w / 2 + 0.65), it.z + (Math.random() - 0.5) * (d.d * 0.6)];
+        if (pointInPoly(edge, h.pts)) return { pos: edge, kind: 'water' };
       }
     }
     // FSM: Bored -> seek enrichment toy
@@ -187,8 +251,18 @@ export function createWorld(host, sim) {
         return { pos: [it.x + (Math.random() - 0.5) * 1.2, it.z + (Math.random() - 0.5) * 1.2], kind: 'enrich' };
       }
     }
-    // FSM: Wander inside habitat
-    return { pos: randomInPoly(h.pts, 1.2), kind: Math.random() < 0.35 ? 'plant' : 'idle' };
+    // FSM: Herd cohesion (herd species tend to graze near herd mates!) or Wander on dry land inside habitat
+    if (HERD_SPECIES.has(v.a.species) && Math.random() < 0.45) {
+      const mates = [...animalViews.values()].filter((o) => o !== v && !o.loose && o.a.hab === v.a.hab && o.a.species === v.a.species);
+      if (mates.length) {
+        const m = mates[Math.floor(Math.random() * mates.length)].model.group.position;
+        const cand = [m.x + (Math.random() - 0.5) * 4.5, m.z + (Math.random() - 0.5) * 4.5];
+        if (pointInPoly(cand, h.pts) && (SWIMMERS.has(v.a.species) || !inPool(h, cand[0], cand[1]))) {
+          return { pos: cand, kind: Math.random() < 0.4 ? 'plant' : 'idle' };
+        }
+      }
+    }
+    return { pos: pickDrySpot(h, v.a.species), kind: Math.random() < 0.35 ? 'plant' : 'idle' };
   }
   function addAnimal(a) {
     const sp = SPECIES_BY_ID[a.species]; const model = makeAnimal(a.species, growth(a));
@@ -199,7 +273,7 @@ export function createWorld(host, sim) {
   }
   function placeInHabitat(v) {
     const h = habOf(v.a); v.loose = false; v.walker = null;
-    const p = h ? randomInPoly(h.pts, 1.2) : [0, 0];
+    const p = h ? pickDrySpot(h, v.a.species) : [0, 0];
     v.model.group.position.set(p[0], 0.06, p[1]);
     v.model.group.rotation.y = Math.random() * 6;
     v.target = null; v.act = 'idle';
@@ -226,14 +300,16 @@ export function createWorld(host, sim) {
     const seen = new Set();
     for (const g of sim.state.visitors) {
       seen.add(g.id); let m = guestViews.get(g.id);
-      if (!m) { m = person(SHIRTS[g.shirt % SHIRTS.length]); m.scale.setScalar(0.9 + (g.id % 5) * 0.05); m.position.set(g.x, 0, g.z); m.traverse((o) => { o.userData.guest = g.id; }); scene.add(m); guestViews.set(g.id, m); }
+      if (!m) { m = person(SHIRTS[g.shirt % SHIRTS.length], null, g.id); m.scale.setScalar(0.88 + (g.id % 5) * 0.04); m.position.set(g.x, 0, g.z); m.traverse((o) => { o.userData.guest = g.id; }); scene.add(m); guestViews.set(g.id, m); }
       // Keep to one side of the path's middle, smoothly behind the simulated point.
       const dx = g.x - m.position.x; const dz = g.z - m.position.z;
-      if (Math.abs(dx) + Math.abs(dz) > 0.02) m.rotation.y = Math.atan2(dx, dz);
+      const moving = Math.abs(dx) + Math.abs(dz) > 0.025;
+      if (moving) m.rotation.y = Math.atan2(dx, dz);
       const side = g.side || 0; const nx = Math.cos(m.rotation.y) * side * 0.5; const nz = -Math.sin(m.rotation.y) * side * 0.5;
       m.position.x += (g.x + nx - m.position.x) * Math.min(1, dt * 8); m.position.z += (g.z + nz - m.position.z) * Math.min(1, dt * 8);
-      m.position.y = Math.abs(Math.sin(performance.now() / 160 + g.id)) * 0.06;
-      const body = m.children[0];
+      m.position.y = moving ? Math.abs(Math.sin(performance.now() / 160 + g.id)) * 0.045 : 0;
+      animatePersonWalk(m, performance.now() / 1000, g.id * 1.3, moving && sim.state.speed > 0);
+      const body = m.userData.bodyMesh || m.children[0];
       if (heat) { if (!body.userData.own) { body.userData.own = body.material; body.material = body.material.clone(); } body.material.color.copy(heatColour(g.happy)); }
       else if (body.userData.own) { body.material = body.userData.own; body.userData.own = null; }
     }
@@ -372,7 +448,28 @@ export function createWorld(host, sim) {
           act = v.act;
         } else {
           const step = Math.min(d, v.speed * animDt * (v.a.welfare > 40 && !v.a.sick ? 1 : 0.5));
-          g.position.x += (dx / d) * step; g.position.z += (dz / d) * step;
+          // Yuka-inspired separation steering so animals never clip/overlap inside habitats!
+          let sx = 0; let sz = 0;
+          for (const other of animalViews.values()) {
+            if (other === v || other.loose || other.a.hab !== v.a.hab) continue;
+            const ox = g.position.x - other.model.group.position.x;
+            const oz = g.position.z - other.model.group.position.z;
+            const od = Math.hypot(ox, oz);
+            const minSep = 1.65;
+            if (od > 0.01 && od < minSep) {
+              const push = ((minSep - od) / minSep) * 0.85;
+              sx += (ox / od) * push;
+              sz += (oz / od) * push;
+            }
+          }
+          const nx = g.position.x + (dx / d) * step + sx * animDt * 1.4;
+          const nz = g.position.z + (dz / d) * step + sz * animDt * 1.4;
+          const h = habOf(v.a);
+          if (!h || pointInPoly([nx, nz], h.pts)) {
+            g.position.x = nx; g.position.z = nz;
+          } else {
+            g.position.x += (dx / d) * step; g.position.z += (dz / d) * step;
+          }
           const ang = Math.atan2(dx, dz);
           g.rotation.y += ((ang - g.rotation.y + Math.PI * 3) % (Math.PI * 2) - Math.PI) * Math.min(1, animDt * 6);
           act = 'walk';
@@ -382,20 +479,40 @@ export function createWorld(host, sim) {
       if (selected?.kind === 'animal' && selected.id === v.a.id) { ring.position.set(g.position.x, 0.15, g.position.z); ring.scale.setScalar(Math.max(0.8, g.scale.x)); }
     }
     syncGuests(dt); syncStaff();
-    for (const w of staffWalkers) walkGraph(w, dt * (speed ? Math.max(1, speed * 0.7) : 0), 1.2);
+    const nowSec = performance.now() / 1000;
+    for (let i = 0; i < staffWalkers.length; i++) {
+      const w = staffWalkers[i];
+      walkGraph(w, dt * (speed ? Math.max(1, speed * 0.7) : 0), 1.2);
+      animatePersonWalk(w.obj, nowSec, i * 2.1, speed > 0);
+    }
     if (selected?.kind === 'guest') { const m = guestViews.get(selected.id); if (m) ring.position.set(m.position.x, 0.15, m.position.z); else ring.visible = false; }
     for (const v of [...visits]) { v.left -= dt; if (v.left <= 0) { scene.remove(v.p); visits.splice(visits.indexOf(v), 1); } }
     if (terrainDirty) { terrainDirty = false; refreshTerrain(); }
     if (litterDirty) { litterDirty = false; refreshLitter(); }
+
+    // Animate shimmering PBR ocean & habitat ponds + VFX + Dynamic Weather
+    for (const wm of waterMaterials) animateWaterMaterial(wm, dt, 0.025, 0.015);
+    vfx.update(dt);
+    const wInfo = weather.update(dt, controls.target.x, controls.target.z);
+
     const phase = (sim.state.time % DAY_SECONDS) / DAY_SECONDS; const light = 0.75 + Math.sin(phase * Math.PI) * 0.45;
-    sun.intensity = 1.05 + light * 0.6; hemi.intensity = 0.65 + light * 0.4;
+    sun.intensity = (1.15 + light * 0.65) * wInfo.sunScale;
+    hemi.intensity = (0.68 + light * 0.38) * (wInfo.mode === 'rain' ? 0.85 : 1);
+    groundMat.roughness = wInfo.rainAmount > 0.1 ? 0.94 - wInfo.rainAmount * 0.34 : 0.94;
+    const skyCol = wInfo.mode === 'rain' ? 0x7b93a8 : wInfo.mode === 'cloudy' ? 0xa9c3d4 : 0xbfe3f2;
+    scene.background.lerp(new THREE.Color(skyCol), Math.min(1, dt * 2.2));
+    scene.fog.color.copy(scene.background);
     sun.target.position.copy(controls.target); sun.position.copy(controls.target).add(new THREE.Vector3(50, 80, 35));
     const camDist = camera.position.distanceTo(controls.target); scene.fog.near = camDist + 40; scene.fog.far = camDist * 1.6 + 140;
     controls.update(); renderer.render(scene, camera);
   }
 
   return {
-    renderer, camera, controls, resize, frame, pick, groundAt, previews, select,
+    renderer, camera, controls, resize, frame, pick, groundAt, previews, select, vfx,
+    setWeather(mode) {
+      weather.setWeather(mode);
+      applySkyIBL(renderer, scene, mode === 'rain' ? 'rain' : mode === 'cloudy' ? 'cloudy' : 'zoo_day');
+    },
     rebuildPaths, rebuildHabitats, buildHabitat: (id) => { const h = sim.habById(id); if (h) buildHabitat(h); }, addItem, removeItem, rebuildFacilities,
     addAnimal, removeAnimal, moveAnimal, setEscaped, refreshGrowth, keeperVisit,
     terrainChanged() { terrainDirty = true; }, litterChanged() { litterDirty = true; },

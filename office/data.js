@@ -770,6 +770,46 @@ export const CITY_PROPERTY_ORDER = [
   'prop_beachbar', 'prop_cafe', 'prop_villa', 'prop_lighthouse', 'prop_cowork', 'prop_hotel', 'prop_tower',
 ];
 
+export const CITY_EVENTS = {
+  sea_festival: {
+    id: 'sea_festival',
+    title: 'Lễ Hội Biển Bãi Sau',
+    desc: '+35% doanh thu BĐS du lịch (Bar, Café, Villa, Khách sạn) & +30% thưởng khách Lễ tân.',
+    days: 2,
+    weather: 'sunny',
+    tourismMult: 1.35,
+    visitorTipBonus: 0.30,
+  },
+  vc_summit: {
+    id: 'vc_summit',
+    title: 'Diễn Đàn Quỹ Đầu Tư Công Nghệ',
+    desc: '+30% thưởng hoàn thành hợp đồng & +18% tốc độ chạy dự án toàn trụ sở.',
+    days: 2,
+    contractBonus: 0.30,
+    workBonus: 0.18,
+  },
+  tourism_week: {
+    id: 'tourism_week',
+    title: 'Tuần Lễ Du Lịch Vũng Tàu',
+    desc: '+25% thu nhập toàn bộ 7 bất động sản đang sở hữu trên địa bàn thành phố.',
+    days: 2,
+    weather: 'sunny',
+    allPropMult: 1.25,
+  },
+  tropical_storm: {
+    id: 'tropical_storm',
+    title: 'Mưa Rào Biển Đông',
+    desc: 'Trời mưa nhiệt đới: +20% Khách sạn & Tech Lab trong nhà, -15% Quầy Bar ngoài trời, +8% tập trung.',
+    days: 2,
+    weather: 'rain',
+    indoorMult: 1.20,
+    outdoorMult: 0.85,
+    workBonus: 0.08,
+  },
+};
+
+export const CITY_EVENT_ORDER = Object.keys(CITY_EVENTS);
+
 export const GOALS = [
   {
     id: 'g_first_contract',

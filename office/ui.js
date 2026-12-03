@@ -57,6 +57,7 @@ export class OfficeUI {
     this.$sandboxLink = document.getElementById('btn-sandbox');
 
     this.$tracker = document.getElementById('project-tracker');
+    this.$eventPill = document.getElementById('city-event-pill');
     this.$drawer = document.getElementById('drawer');
     this.$inspector = document.getElementById('inspector');
     this.$toasts = document.getElementById('toasts');
@@ -127,6 +128,17 @@ export class OfficeUI {
       this.h.onToggleCutaway(next);
     });
     document.getElementById('cycle-lighting').addEventListener('click', () => this.h.onCycleLighting());
+    document.getElementById('cycle-weather')?.addEventListener('click', () => this.h.onCycleWeather());
+    document.getElementById('toggle-heatmap')?.addEventListener('click', (e) => {
+      const btn = e.currentTarget;
+      const next = btn.getAttribute('aria-pressed') !== 'true';
+      btn.setAttribute('aria-pressed', String(next));
+      this.h.onToggleHeatmap(next);
+    });
+    document.getElementById('toggle-mute')?.addEventListener('click', (e) => {
+      const muted = this.h.onToggleMute();
+      e.currentTarget.setAttribute('aria-pressed', String(!!muted));
+    });
 
     // Footer & Tips buttons
     document.getElementById('btn-showcase').addEventListener('click', () => this.h.onLoadPreset('showcase'));
@@ -425,6 +437,23 @@ export class OfficeUI {
 
     // Update live active projects tracker (only redraw when displayed values change)
     this.renderProjectTracker(state);
+
+    // Sync Vung Tau City Event & Weather pill
+    if (this.$eventPill) {
+      const ev = state.activeEvent;
+      const wMap = { sunny: 'Nắng đẹp', cloudy: 'Nhiều mây', rain: 'Mưa nhiệt đới' };
+      if (ev) {
+        this.$eventPill.hidden = false;
+        this.$eventPill.textContent = `${ev.title} (${ev.daysLeft} ngày) · ${ev.desc}`;
+      } else if (state.weather && state.weather !== 'sunny') {
+        this.$eventPill.hidden = false;
+        this.$eventPill.textContent = `Thời tiết TP. Vũng Tàu: ${wMap[state.weather] || state.weather}${state.weather === 'rain' ? ' (+15% Café/Hotel trong nhà, +5% tập trung)' : ''}`;
+      } else {
+        this.$eventPill.hidden = true;
+      }
+    }
+    const wBtn = document.getElementById('cycle-weather');
+    if (wBtn) wBtn.setAttribute('aria-pressed', String(state.weather === 'rain'));
 
     // Refresh inspector if open and displayed values changed
     if (this.inspected) this.renderInspector();
