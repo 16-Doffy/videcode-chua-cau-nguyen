@@ -1,9 +1,11 @@
 // Third's Office — Pure headless simulation engine (Zero Three.js dependency).
 import {
   GRID, ROOMS, FURNITURE, ROLES, STAFF_NAMES, CONTRACTS, COMPANY_TIERS, GOALS,
-  HQ_FLOORS, CITY_PROPERTIES, CITY_PROPERTY_ORDER,
+  HQ_FLOORS, CITY_PROPERTIES, CITY_PROPERTY_ORDER, CITY_EVENTS, CITY_EVENT_ORDER,
   countFloorTiles, countRoomTypes, countOwnedProperties, avgMorale,
 } from './data.js';
+
+const WEATHER_MODES = ['sunny', 'cloudy', 'rain'];
 
 export const SAVE_KEY = 'thirds_office_v1';
 const DAY_SECONDS = 34; // 1 in-game day = 34 real seconds at 1x speed
@@ -48,6 +50,8 @@ export function createEmptyState({ admin = false, companyName = 'Third’s Studi
     speed: 1,
     admin,
     lighting: 'day', // 'day' | 'sunset' | 'night'
+    weather: 'sunny', // 'sunny' | 'cloudy' | 'rain'
+    activeEvent: null, // { id, title, desc, daysLeft }
     hqFloors: 1,     // 1..3 architectural stories of Third's Studio HQ
     properties: {},  // { [propId]: level (1..3) } owned Vung Tau city real estate
     nextId: 1,
@@ -151,11 +155,12 @@ export function computeMetrics(state) {
   const tourismMult = hasLighthouse ? 1.2 : 1.0;
   const empireMult = hasTower ? 1.2 : 1.0;
 
+  const evDef = state.activeEvent ? CITY_EVENTS[state.activeEvent.id] : null;
   let propertyIncome = 0;
-  let empireWorkBonus = hqDef.workBonus || 0;
-  let empireContractBonus = 0;
+  let empireWorkBonus = (hqDef.workBonus || 0) + (evDef?.workBonus || 0) + (state.weather === 'rain' ? 0.05 : 0);
+  let empireContractBonus = evDef?.contractBonus || 0;
   let empireRegenBonus = 0;
-  let empireVisitorTipBonus = 0;
+  let empireVisitorTipBonus = evDef?.visitorTipBonus || 0;
   let ownedProperties = 0;
 
   for (const id of CITY_PROPERTY_ORDER) {
@@ -164,9 +169,7 @@ export function computeMetrics(state) {
     const pdef = CITY_PROPERTIES[id];
     if (!pdef) continue;
     ownedProperties++;
-    const baseInc = pdef.incomeByLevel[Math.min(lvl, 3)] || 0;
-    const isTourism = ['prop_beachbar', 'prop_cafe', 'prop_villa', 'prop_hotel'].includes(id);
-    propertyIncome += Math.round(baseInc * (isTourism ? tourismMult : 1) * empireMult);
+    propertyIncome += getPropertyIncome(state, id, lvl);
     const scale = 1 + (lvl - 1) * 0.35;
     if (pdef.buff?.workBonus) empireWorkBonus += pdef.buff.workBonus * scale;
     if (pdef.buff?.contractBonus) empireContractBonus += pdef.buff.contractBonus * scale;
@@ -227,9 +230,41 @@ export function getPropertyIncome(state, propId, levelOverride = null) {
   if (lvl <= 0) return 0;
   const props = state.properties || {};
   const isTourism = ['prop_beachbar', 'prop_cafe', 'prop_villa', 'prop_hotel'].includes(propId);
+  const isIndoor = ['prop_cafe', 'prop_hotel', 'prop_cowork'].includes(propId);
+  const isOutdoor = propId === 'prop_beachbar';
   const tourismMult = (props.prop_lighthouse || 0) >= 1 ? 1.2 : 1.0;
   const empireMult = (props.prop_tower || 0) >= 1 ? 1.2 : 1.0;
-  return Math.round((pdef.incomeByLevel[Math.min(lvl, 3)] || 0) * (isTourism ? tourismMult : 1) * empireMult);
+
+  // Dynamic Weather & Vung Tau City Event multipliers (realistic indoor vs outdoor demand!)
+  const ev = state.activeEvent ? CITY_EVENTS[state.activeEvent.id] : null;
+  let dynMult = 1.0;
+  if (state.weather === 'rain') {
+    if (isOutdoor) dynMult *= 0.85;
+    if (isIndoor) dynMult *= 1.15;
+  }
+  if (ev) {
+    if (ev.tourismMult && isTourism) dynMult *= ev.tourismMult;
+    if (ev.allPropMult) dynMult *= ev.allPropMult;
+    if (ev.indoorMult && isIndoor) dynMult *= ev.indoorMult;
+    if (ev.outdoorMult && isOutdoor) dynMult *= ev.outdoorMult;
+  }
+
+  return Math.round((pdef.incomeByLevel[Math.min(lvl, 3)] || 0) * (isTourism ? tourismMult : 1) * empireMult * dynMult);
+}
+
+export function setWeather(state, mode) {
+  if (!WEATHER_MODES.includes(mode)) return { ok: false };
+  state.weather = mode;
+  return { ok: true, weather: mode };
+}
+
+export function triggerCityEvent(state, id) {
+  const def = CITY_EVENTS[id];
+  if (!def) return null;
+  state.activeEvent = { id: def.id, title: def.title, desc: def.desc, daysLeft: def.days };
+  if (def.weather) state.weather = def.weather;
+  pushToast(state, `🌊 Sự kiện Vũng Tàu: ${def.title} — ${def.desc}`, 'good');
+  return state.activeEvent;
 }
 
 export function buyOrUpgradeProperty(state, propId) {
@@ -1005,6 +1040,21 @@ function advanceDay(state, metrics) {
     `Ngày ${state.day}: Thu $${revenue.toLocaleString()} · Chi $${expenses.toLocaleString()} (${net >= 0 ? '+' : ''}$${net.toLocaleString()})`,
     net >= 0 ? 'info' : 'warn',
   );
+
+  // Dynamic Vung Tau Weather & City Events lifecycle
+  if (state.activeEvent) {
+    state.activeEvent.daysLeft -= 1;
+    if (state.activeEvent.daysLeft <= 0) {
+      const ended = state.activeEvent.title;
+      state.activeEvent = null;
+      pushToast(state, `Sự kiện “${ended}” tại TP. Vũng Tàu đã khép lại.`, 'info');
+    }
+  } else if (state.day >= 2 && Math.random() < 0.45) {
+    const pickId = CITY_EVENT_ORDER[Math.floor(Math.random() * CITY_EVENT_ORDER.length)];
+    triggerCityEvent(state, pickId);
+  } else if (Math.random() < 0.35) {
+    state.weather = WEATHER_MODES[Math.floor(Math.random() * WEATHER_MODES.length)];
+  }
   checkGoals(state);
 }
 
@@ -1461,6 +1511,8 @@ export function loadState() {
     if (!Array.isArray(parsed.visitors)) parsed.visitors = [];
     if (!Number.isFinite(parsed.hqFloors) || parsed.hqFloors < 1) parsed.hqFloors = 1;
     if (!parsed.properties || typeof parsed.properties !== 'object') parsed.properties = {};
+    if (!WEATHER_MODES.includes(parsed.weather)) parsed.weather = 'sunny';
+    if (parsed.activeEvent && !CITY_EVENTS[parsed.activeEvent.id]) parsed.activeEvent = null;
     for (const st of (parsed.staff || [])) {
       if (!Number.isFinite(st.energy)) st.energy = 85;
       if (!Number.isFinite(st.morale)) st.morale = 85;

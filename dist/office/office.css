@@ -351,6 +351,35 @@ body[data-theme="night"] .city-pin[data-kind="owned"] {
   width: 274px;
   pointer-events: auto;
 }
+
+/* Live Vung Tau City Event & Weather Pill */
+.city-event-pill {
+  position: fixed;
+  top: 76px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 18;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: var(--glass);
+  backdrop-filter: blur(12px);
+  border: 1.5px solid rgba(234, 88, 12, 0.42);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 800;
+  box-shadow: 0 8px 22px rgba(24, 18, 10, 0.14);
+  white-space: nowrap;
+  max-width: min(560px, calc(100vw - 320px));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+.city-event-pill[hidden] { display: none; }
+body[data-theme="night"] .city-event-pill {
+  background: rgba(15, 23, 42, 0.88);
+  color: #f8fafc;
+  border-color: rgba(56, 189, 248, 0.55);
+}
 .proj-mini {
   background: var(--glass);
   backdrop-filter: blur(12px);

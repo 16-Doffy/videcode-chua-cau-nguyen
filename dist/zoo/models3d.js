@@ -3,6 +3,13 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { GLTFLoader } from './vendor/GLTFLoader.js';
 import { clone as cloneSkinned } from './vendor/SkeletonUtils.js';
+import {
+  createRealisticTree, createRealisticRock, createRealisticPerson,
+  createAnimatedWaterMaterial, getSharedMats,
+} from '../shared/realism.js';
+
+export const waterMaterials = [];
+let scenerySeed = 1;
 
 const mats = new Map();
 export function mat(color, opts = {}) {
@@ -223,135 +230,206 @@ export function makeAnimal(speciesId, size = 1) {
   return api;
 }
 
-// ---- Scenery ----
+// ---- Realistic Scenery & Park Architecture ----
 export function acacia() {
-  const g = new THREE.Group();
-  const trunk = at(cyl(0.12, 0.18, 2.2, 0x6b4a2b), 0, 1.1, 0); trunk.rotation.z = 0.1; g.add(trunk);
-  const top = at(cyl(1.6, 1.2, 0.35, 0x7a9a3c, 7), 0.15, 2.3, 0); g.add(top);
-  return g;
+  return createRealisticTree('acacia', 1.05, scenerySeed++);
 }
 export function bamboo() {
-  const g = new THREE.Group();
-  for (let i = 0; i < 6; i++) {
-    const h = 2.4 + Math.random() * 1.6; const s = at(cyl(0.06, 0.07, h, 0x8fb84a, 5), (Math.random() - 0.5) * 1.2, h / 2, (Math.random() - 0.5) * 1.2);
-    s.rotation.z = (Math.random() - 0.5) * 0.15; g.add(s);
-    const leaf = at(box(0.5, 0.04, 0.16, 0x5f9a35), s.position.x + 0.2, h * 0.85, s.position.z); leaf.rotation.y = Math.random() * 3; g.add(leaf);
-  }
-  return g;
+  return createRealisticTree('bamboo', 1.05, scenerySeed++);
 }
 export function pine() {
-  const g = new THREE.Group();
-  g.add(at(cyl(0.12, 0.16, 0.8, 0x5a3d24), 0, 0.4, 0));
-  for (let i = 0; i < 3; i++) g.add(at(new THREE.Mesh(new THREE.ConeGeometry(1 - i * 0.25, 1.2, 7), mat(0x2f6b3a)), 0, 1.1 + i * 0.7, 0));
-  return g;
+  return createRealisticTree('pine', 1.05, scenerySeed++);
 }
-export function rock(color = 0x8b8f93, s = 1) { const r = at(sphere(0.5 * s, color), 0, 0.25 * s, 0); r.scale.set(1.3, 0.7, 1); return r; }
-export function iceBlock() { const r = at(box(1.2, 0.8, 1, 0xd9eef8), 0, 0.4, 0); r.material = new THREE.MeshStandardMaterial({ color: 0xd9eef8, roughness: 0.2, flatShading: true, transparent: true, opacity: 0.92 }); return r; }
+export function rock(color = 0x8b8f93, s = 1, biome = 'temperate') {
+  const b = color === 0xc9d6df ? 'polar' : biome;
+  return createRealisticRock(s, b, scenerySeed++);
+}
+export function iceBlock() {
+  return createRealisticRock(1.15, 'polar', scenerySeed++);
+}
 export function pool(w, d, color) {
-  const m = new THREE.Mesh(new THREE.BoxGeometry(w, 0.08, d), new THREE.MeshStandardMaterial({ color, roughness: 0.15, metalness: 0.1, transparent: true, opacity: 0.88 }));
-  m.position.y = 0.06; m.receiveShadow = true; return m;
+  const wMat = createAnimatedWaterMaterial({ color, opacity: 0.90, repeatX: Math.max(2, Math.round(w)), repeatY: Math.max(2, Math.round(d)) });
+  waterMaterials.push(wMat);
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, 0.09, d), wMat);
+  m.position.y = 0.08;
+  m.receiveShadow = true;
+  return m;
 }
-/** A guest, or (with a cap colour) a member of staff in uniform. */
-export function person(color, cap) {
-  const g = new THREE.Group();
-  g.add(at(cyl(0.18, 0.22, 0.7, color, 6), 0, 0.55, 0));
-  g.add(at(sphere(0.17, 0xf0c9a0), 0, 1.05, 0));
-  if (cap) { g.add(at(cyl(0.19, 0.19, 0.1, cap, 8), 0, 1.2, 0)); g.add(at(box(0.2, 0.03, 0.16, cap), 0, 1.16, 0.16)); }
-  return g;
+/** An articulated realistic guest, or (with a cap colour) a member of staff in uniform. */
+export function person(color, cap, seed = 1) {
+  return createRealisticPerson({ shirt: color, cap: cap || null, seed: seed || (scenerySeed++), backpack: !cap && (seed % 3 === 0) });
 }
 export function toyBall(color = 0xe94b5b, r = 0.3) { return at(sphere(r, color, 8), 0, r, 0); }
 
-/** A habitat item, sized to its footprint of w × d cells (one cell is one unit), centred on its group. */
+/** A realistic multi-part habitat item, sized to its footprint of w × d cells, centred on its group. */
 export function itemModel(type, biome, waterColor, w = 1, d = 1) {
+  const M = getSharedMats();
   const g = new THREE.Group();
-  if (type === 'pool') { const p = pool(w - 0.1, d - 0.1, waterColor); g.add(p); g.add(at(box(w, 0.05, d, 0x8d7a5a), 0, 0.02, 0)); }
+  if (type === 'pool') {
+    const p = pool(w - 0.22, d - 0.22, waterColor);
+    g.add(p);
+    // Sculpted natural stone basin rim around the pond
+    const rimH = 0.14;
+    const rimT = 0.18;
+    const rimN = new THREE.Mesh(new THREE.BoxGeometry(w, rimH, rimT), M.stone); rimN.position.set(0, rimH / 2, -d / 2 + rimT / 2); rimN.castShadow = true; rimN.receiveShadow = true;
+    const rimS = rimN.clone(); rimS.position.z = d / 2 - rimT / 2;
+    const rimW = new THREE.Mesh(new THREE.BoxGeometry(rimT, rimH, d - rimT * 2), M.stone); rimW.position.set(-w / 2 + rimT / 2, rimH / 2, 0); rimW.castShadow = true; rimW.receiveShadow = true;
+    const rimE = rimW.clone(); rimE.position.x = w / 2 - rimT / 2;
+    const bed = new THREE.Mesh(new THREE.BoxGeometry(w - 0.1, 0.05, d - 0.1), mat(0x52656e, { rough: 0.9 })); bed.position.y = 0.025;
+    g.add(bed, rimN, rimS, rimW, rimE);
+    // Decorative corner boulders for natural oasis feel
+    for (const [rx, rz] of [[-w * 0.42, -d * 0.4], [w * 0.4, d * 0.38]]) {
+      const b = createRealisticRock(0.42, biome === 'polar' ? 'polar' : 'temperate', scenerySeed++);
+      b.position.set(rx, 0.04, rz);
+      g.add(b);
+    }
+  }
   if (type === 'trough_water') {
-    g.add(at(box(w, 0.45, d, 0x7c7365), 0, 0.22, 0));
-    const waterPlane = at(box(w - 0.25, 0.06, d - 0.25, 0x4f9fc4), 0, 0.42, 0);
-    waterPlane.material = new THREE.MeshStandardMaterial({ color: 0x4f9fc4, roughness: 0.1, transparent: true, opacity: 0.88 });
+    const base = new THREE.Mesh(new THREE.BoxGeometry(w, 0.46, d), M.stone); base.position.y = 0.23; base.castShadow = true; base.receiveShadow = true; g.add(base);
+    const wMat = createAnimatedWaterMaterial({ color: 0x3fa3cc, opacity: 0.92, repeatX: 2, repeatY: 2 });
+    waterMaterials.push(wMat);
+    const waterPlane = new THREE.Mesh(new THREE.BoxGeometry(w - 0.24, 0.06, d - 0.24), wMat);
+    waterPlane.position.y = 0.45;
     g.add(waterPlane);
   }
   if (type === 'feeder_herb') {
-    for (const x of [-w * 0.38, w * 0.38]) for (const z of [-d * 0.35, d * 0.35]) g.add(at(cyl(0.06, 0.06, 0.65, 0x6b4a2b, 6), x, 0.32, z));
-    g.add(at(box(w, 0.35, d, 0x8a5a32), 0, 0.58, 0));
-    g.add(at(box(w - 0.2, 0.22, d - 0.2, 0x8fb84a), 0, 0.72, 0)); // fresh green hay
+    for (const x of [-w * 0.38, w * 0.38]) for (const z of [-d * 0.35, d * 0.35]) {
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.065, 0.68, 7), M.bark); leg.position.set(x, 0.34, z); leg.castShadow = true; g.add(leg);
+    }
+    const crib = new THREE.Mesh(new THREE.BoxGeometry(w, 0.34, d), M.timber); crib.position.y = 0.60; crib.castShadow = true; g.add(crib);
+    const hay = new THREE.Mesh(new THREE.DodecahedronGeometry(Math.min(w, d) * 0.36, 1), mat(0x8db846, { rough: 0.92 }));
+    hay.scale.set(1.3, 0.55, 1.0); hay.position.y = 0.79; hay.castShadow = true; g.add(hay);
   }
   if (type === 'feeder_carn') {
-    g.add(at(box(w, 0.16, d, 0x56606a), 0, 0.08, 0));
+    const slab = new THREE.Mesh(new THREE.BoxGeometry(w, 0.18, d), M.stone); slab.position.y = 0.09; slab.castShadow = true; slab.receiveShadow = true; g.add(slab);
     for (const [x, z] of [[-0.35, 0], [0.35, 0.1], [0, -0.15]]) {
-      g.add(at(box(0.38, 0.18, 0.28, 0xc0392b), x, 0.22, z));
-      g.add(at(box(0.14, 0.2, 0.14, 0xf5f5f5), x + 0.16, 0.22, z));
+      g.add(at(box(0.38, 0.18, 0.28, 0xb83227), x, 0.24, z));
+      g.add(at(box(0.14, 0.2, 0.14, 0xf4efe6), x + 0.16, 0.24, z));
     }
   }
   if (type === 'donation_box') {
-    g.add(at(box(0.65, 0.95, 0.55, 0x7a5232), 0, 0.48, 0));
-    g.add(at(box(0.72, 0.12, 0.62, 0x2f6b3a), 0, 0.98, 0));
-    g.add(at(box(0.24, 0.03, 0.05, 0xf1c40f), 0, 1.05, 0));
-    g.add(at(box(0.35, 0.35, 0.03, 0xf5ecd8), 0, 0.62, 0.29));
+    const ped = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.16, 0.62), M.stone); ped.position.y = 0.08; ped.castShadow = true; g.add(ped);
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.88, 0.48), M.timber); body.position.y = 0.58; body.castShadow = true; g.add(body);
+    g.add(at(box(0.68, 0.12, 0.58, 0x245e32), 0, 1.06, 0));
+    g.add(at(box(0.24, 0.04, 0.06, 0xf4c430), 0, 1.13, 0));
+    g.add(at(box(0.34, 0.34, 0.03, 0xf7f0df), 0, 0.68, 0.25));
   }
   if (type === 'speaker_edu') {
-    g.add(at(cyl(0.05, 0.06, 2.0, 0x333333, 8), 0, 1.0, 0));
-    const horn = at(new THREE.ConeGeometry(0.2, 0.38, 8), 0, 1.9, 0.14);
-    horn.rotation.x = Math.PI / 2; horn.material = mat(0x56606a);
-    g.add(horn);
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 0.16, 8), M.stone); base.position.y = 0.08; g.add(base);
+    g.add(at(cyl(0.045, 0.06, 2.0, 0x2c343c, 8), 0, 1.05, 0));
+    const horn = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.38, 10), mat(0x475569, { rough: 0.45 }));
+    horn.position.set(0, 1.94, 0.15); horn.rotation.x = Math.PI / 2; horn.castShadow = true; g.add(horn);
   }
-  if (type === 'mud') { const m = at(cyl(0.95, 0.95, 0.06, 0x6b4a2b, 10), 0, 0.05, 0); m.scale.set(w / 2, 1, d / 2); g.add(m); }
+  if (type === 'mud') {
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.02, 0.07, 14), new THREE.MeshStandardMaterial({ color: 0x5c3e24, roughness: 0.28, metalness: 0.06 }));
+    m.scale.set(w / 2, 1, d / 2); m.position.y = 0.04; m.receiveShadow = true; g.add(m);
+  }
   if (type === 'plant') {
     const t = { savanna: acacia, bamboo, forest: pine, polar: iceBlock }[biome]();
-    t.scale.setScalar(biome === 'savanna' ? 0.7 : biome === 'polar' ? 0.7 : 0.85); t.rotation.y = Math.random() * 6; g.add(t);
+    t.scale.setScalar(biome === 'savanna' ? 0.78 : biome === 'polar' ? 0.78 : 0.88); t.rotation.y = Math.random() * 6; g.add(t);
   }
-  if (type === 'rock') { const r = rock(biome === 'polar' ? 0xc9d6df : 0x8b8f93, 1.2); g.add(r); }
-  if (type === 'ball') g.add(toyBall(0xe94b5b, 0.32));
-  if (type === 'hayball') g.add(toyBall(0xe0c060, 0.34));
+  if (type === 'rock') {
+    const r = createRealisticRock(1.25, biome || 'temperate', scenerySeed++);
+    g.add(r);
+  }
+  if (type === 'ball') g.add(at(new THREE.Mesh(new THREE.SphereGeometry(0.32, 14, 12), new THREE.MeshStandardMaterial({ color: 0xe94b5b, roughness: 0.35 })), 0, 0.32, 0));
+  if (type === 'hayball') g.add(at(new THREE.Mesh(new THREE.DodecahedronGeometry(0.35, 1), M.thatch), 0, 0.34, 0));
   if (type === 'icetreat') {
-    const ice = at(box(0.6, 0.6, 0.6, 0xd9eef8), 0, 0.3, 0); ice.material = new THREE.MeshStandardMaterial({ color: 0xcfe8f5, roughness: 0.1, transparent: true, opacity: 0.7 }); g.add(ice);
-    g.add(at(box(0.32, 0.12, 0.08, 0xf08a3c), 0, 0.3, 0));
+    const ice = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.62, 0.62), M.stoneIce); ice.position.y = 0.31; ice.castShadow = true; g.add(ice);
+    g.add(at(box(0.32, 0.12, 0.1, 0xf08a3c), 0, 0.31, 0));
   }
-  if (type === 'scratch') { g.add(at(cyl(0.12, 0.14, 1.4, 0x8a5a32, 8), 0, 0.7, 0)); g.add(at(cyl(0.16, 0.16, 0.7, 0xc9a66b, 8), 0, 0.7, 0)); g.add(at(box(0.6, 0.08, 0.6, 0x6b4a2b), 0, 0.04, 0)); }
+  if (type === 'scratch') {
+    const base = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.1, 0.66), M.timber); base.position.y = 0.05; g.add(base);
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 1.45, 9), M.bark); pole.position.y = 0.75; pole.castShadow = true; g.add(pole);
+    const wrap = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.72, 10), M.thatch); wrap.position.y = 0.74; g.add(wrap);
+  }
   if (type === 'feeder') {
-    g.add(at(cyl(0.07, 0.08, 3.2, 0x6b4a2b, 6), 0, 1.6, 0));
-    const basket = at(cyl(0.32, 0.22, 0.35, 0x9a7b3c, 8), 0, 3.1, 0); g.add(basket); g.add(at(sphere(0.3, 0x5f9a35), 0, 3.35, 0));
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.09, 3.2, 8), M.bark); post.position.y = 1.6; post.castShadow = true; g.add(post);
+    const basket = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.22, 0.38, 10), M.timber); basket.position.y = 3.1; basket.castShadow = true; g.add(basket);
+    const leaves = new THREE.Mesh(new THREE.DodecahedronGeometry(0.34, 1), mat(0x529132, { rough: 0.88 })); leaves.position.y = 3.38; g.add(leaves);
   }
   if (type === 'climb') {
-    for (const [x, z] of [[-0.8, -0.8], [0.8, -0.8], [-0.8, 0.8], [0.8, 0.8]]) g.add(at(cyl(0.08, 0.09, 2.2, 0x7a5232, 6), x, 1.1, z));
-    g.add(at(box(1.8, 0.1, 1.8, 0x9a6b41), 0, 1.5, 0));
-    for (let k = 0; k < 4; k++) { const rung = at(cyl(0.04, 0.04, 1.6, 0x9a6b41, 5), 0.8, 0.3 + k * 0.32, 0); rung.rotation.x = Math.PI / 2; g.add(rung); }
-    const log = at(cyl(0.12, 0.12, 2.2, 0x7a5232, 6), -0.1, 1.0, 0); log.rotation.z = 0.9; g.add(log);
+    for (const [x, z] of [[-0.8, -0.8], [0.8, -0.8], [-0.8, 0.8], [0.8, 0.8]]) {
+      const p = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.095, 2.25, 8), M.bark); p.position.set(x, 1.12, z); p.castShadow = true; g.add(p);
+    }
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.12, 1.85), M.timber); deck.position.y = 1.52; deck.castShadow = true; deck.receiveShadow = true; g.add(deck);
+    for (let k = 0; k < 4; k++) {
+      const rung = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.6, 6), M.timber);
+      rung.position.set(0.8, 0.3 + k * 0.32, 0); rung.rotation.x = Math.PI / 2; g.add(rung);
+    }
+    const log = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 2.3, 8), M.bark); log.position.set(-0.1, 1.0, 0); log.rotation.z = 0.88; log.castShadow = true; g.add(log);
   }
   if (type === 'shelter') {
-    g.add(at(box(1.8, 1.2, 1.6, 0xb08a5a), 0, 0.6, -0.1));
-    g.add(at(box(0.7, 0.9, 0.05, 0x3b2a1c), 0, 0.45, 0.71));
-    const roof = at(new THREE.Mesh(new THREE.ConeGeometry(1.5, 0.8, 4), mat(0x6b4a2b)), 0, 1.6, -0.1); roof.rotation.y = Math.PI / 4; g.add(roof);
+    // Realistic timber-and-thatch safari barn with stone foundation, posts, hay bedding & pitched roof
+    const slab = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.14, 1.9), M.stone); slab.position.set(0, 0.07, -0.05); slab.receiveShadow = true; g.add(slab);
+    const backWall = new THREE.Mesh(new THREE.BoxGeometry(1.85, 1.25, 0.16), M.timber); backWall.position.set(0, 0.72, -0.82); backWall.castShadow = true; g.add(backWall);
+    const sideL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.25, 1.5), M.timber); sideL.position.set(-0.88, 0.72, -0.1); sideL.castShadow = true; g.add(sideL);
+    const sideR = sideL.clone(); sideR.position.x = 0.88; g.add(sideR);
+    for (const x of [-0.88, 0.88]) {
+      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.085, 1.38, 7), M.bark); col.position.set(x, 0.76, 0.65); col.castShadow = true; g.add(col);
+    }
+    const straw = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.08, 1.2), M.thatch); straw.position.set(0, 0.16, -0.1); g.add(straw);
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(1.72, 0.92, 4), M.thatch);
+    roof.position.set(0, 1.76, -0.08); roof.rotation.y = Math.PI / 4; roof.castShadow = true; roof.receiveShadow = true; g.add(roof);
   }
   return g;
 }
 
-/** A guest facility on its spot beside the path, about 2 × 2. */
+/** A realistic park guest pavilion on its spot beside the path, about 2 × 2. */
 export function facilityModel(type, color = 0x888888) {
+  const M = getSharedMats();
   const g = new THREE.Group();
   if (type === 'food' || type === 'drink' || type === 'gift') {
-    g.add(at(box(1.8, 1.3, 1.4, 0xf5ecd8), 0, 0.65, 0));
-    g.add(at(box(1.9, 0.12, 0.5, 0xd9cfb8), 0, 0.85, 0.85));
-    const roof = at(box(2.2, 0.16, 1.9, color), 0, 1.55, 0.1); g.add(roof);
-    for (let k = -2; k <= 2; k++) g.add(at(box(0.22, 0.25, 0.04, k % 2 ? 0xffffff : color), k * 0.44, 1.38, 1.05));
-    g.add(at(type === 'drink' ? cyl(0.18, 0.18, 0.5, 0x3a7bd5, 8) : type === 'gift' ? box(0.4, 0.4, 0.4, 0xf2b134) : sphere(0.25, 0xf2b134), 0, 1.95, 0.1));
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(2.15, 0.14, 1.85), M.stone); plinth.position.y = 0.07; plinth.receiveShadow = true; g.add(plinth);
+    const kiosk = new THREE.Mesh(new THREE.BoxGeometry(1.85, 1.38, 1.42), mat(0xf6efe0, { rough: 0.82 })); kiosk.position.y = 0.82; kiosk.castShadow = true; kiosk.receiveShadow = true; g.add(kiosk);
+    const wainscot = new THREE.Mesh(new THREE.BoxGeometry(1.90, 0.62, 1.48), M.timber); wainscot.position.y = 0.44; wainscot.castShadow = true; g.add(wainscot);
+    const counter = new THREE.Mesh(new THREE.BoxGeometry(1.94, 0.12, 0.48), M.timber); counter.position.set(0, 0.90, 0.82); counter.castShadow = true; g.add(counter);
+    // Serving window opening + glowing warm interior backing
+    const win = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.56, 0.08), new THREE.MeshStandardMaterial({ color: 0x2c363f, emissive: 0xffd28a, emissiveIntensity: 0.32, roughness: 0.3 }));
+    win.position.set(0, 1.18, 0.70); g.add(win);
+    // Striped canvas awning + pitched shingle/colored roof
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(1.75, 0.72, 4), mat(color, { rough: 0.72 }));
+    roof.position.set(0, 1.92, 0.05); roof.rotation.y = Math.PI / 4; roof.castShadow = true; g.add(roof);
+    const fascia = new THREE.Mesh(new THREE.BoxGeometry(2.26, 0.14, 1.92), M.timber); fascia.position.set(0, 1.56, 0.06); fascia.castShadow = true; g.add(fascia);
+    for (let k = -2; k <= 2; k++) {
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.08, 0.58), mat(k % 2 ? 0xffffff : color, { rough: 0.78 }));
+      stripe.position.set(k * 0.36, 1.44, 0.98); stripe.rotation.x = 0.38; stripe.castShadow = true; g.add(stripe);
+    }
+    const badge = at(type === 'drink' ? cyl(0.18, 0.15, 0.48, 0x2b82d9, 10) : type === 'gift' ? box(0.38, 0.38, 0.38, 0xf2b134) : sphere(0.24, 0xf2b134, 10), 0, 2.38, 0.05);
+    g.add(badge);
   }
   if (type === 'toilet') {
-    g.add(at(box(1.8, 1.6, 1.4, 0xdfe7ee), 0, 0.8, 0));
-    g.add(at(box(0.5, 1.0, 0.05, 0x3a7bd5), -0.45, 0.5, 0.71)); g.add(at(box(0.5, 1.0, 0.05, 0xe06c9f), 0.45, 0.5, 0.71));
-    g.add(at(box(2.0, 0.14, 1.6, 0x56606a), 0, 1.66, 0));
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(2.15, 0.14, 1.78), M.stone); plinth.position.y = 0.07; plinth.receiveShadow = true; g.add(plinth);
+    const walls = new THREE.Mesh(new THREE.BoxGeometry(1.88, 1.58, 1.44), mat(0xe6ecef, { rough: 0.8 })); walls.position.y = 0.92; walls.castShadow = true; g.add(walls);
+    const stoneTrim = new THREE.Mesh(new THREE.BoxGeometry(1.94, 0.48, 1.50), M.stone); stoneTrim.position.y = 0.38; g.add(stoneTrim);
+    g.add(at(box(0.5, 1.04, 0.06, 0x3a7bd5), -0.45, 0.65, 0.73));
+    g.add(at(box(0.5, 1.04, 0.06, 0xe06c9f), 0.45, 0.65, 0.73));
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(2.18, 0.16, 1.76), mat(0x3f4c58, { rough: 0.65 })); roof.position.y = 1.76; roof.castShadow = true; g.add(roof);
   }
   if (type === 'bench') {
-    for (const x of [-0.5, 0.5]) { g.add(at(box(0.9, 0.08, 0.4, 0x9a6b41), x, 0.45, 0)); g.add(at(box(0.9, 0.35, 0.06, 0x9a6b41), x, 0.65, -0.2)); g.add(at(box(0.06, 0.45, 0.35, 0x56606a), x - 0.4, 0.22, 0)); g.add(at(box(0.06, 0.45, 0.35, 0x56606a), x + 0.4, 0.22, 0)); }
+    for (const x of [-0.52, 0.52]) {
+      const seat = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.07, 0.42), M.timber); seat.position.set(x, 0.46, 0); seat.castShadow = true; g.add(seat);
+      const back = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.36, 0.06), M.timber); back.position.set(x, 0.68, -0.2); back.rotation.x = -0.14; back.castShadow = true; g.add(back);
+      g.add(at(box(0.06, 0.46, 0.36, 0x374151), x - 0.38, 0.23, 0));
+      g.add(at(box(0.06, 0.46, 0.36, 0x374151), x + 0.38, 0.23, 0));
+    }
   }
-  if (type === 'bin') { g.add(at(cyl(0.25, 0.22, 0.7, 0x2f6b3a, 10), 0, 0.35, 0)); g.add(at(cyl(0.27, 0.27, 0.06, 0x1f4a28, 10), 0, 0.72, 0)); }
+  if (type === 'bin') {
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.23, 0.72, 10), M.timber); body.position.y = 0.36; body.castShadow = true; g.add(body);
+    g.add(at(cyl(0.28, 0.28, 0.08, 0x1f5130, 10), 0, 0.74, 0));
+  }
   return g;
 }
 
-/** An education board on two posts. */
+/** A timber-framed educational signage kiosk on two posts. */
 export function boardModel() {
+  const M = getSharedMats();
   const g = new THREE.Group();
-  for (const x of [-0.7, 0.7]) g.add(at(cyl(0.05, 0.05, 1.4, 0x6b4a2b, 6), x, 0.7, 0));
-  g.add(at(box(1.7, 0.9, 0.08, 0x2f6b3a), 0, 1.2, 0)); g.add(at(box(1.5, 0.7, 0.02, 0xf5ecd8), 0, 1.2, 0.05));
+  for (const x of [-0.72, 0.72]) {
+    const p = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.065, 1.55, 7), M.bark); p.position.set(x, 0.78, 0); p.castShadow = true; g.add(p);
+  }
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(1.95, 0.08, 0.42), M.timber); roof.position.set(0, 1.68, 0); roof.rotation.x = 0.18; roof.castShadow = true; g.add(roof);
+  g.add(at(box(1.72, 0.92, 0.09, 0x245934), 0, 1.2, 0));
+  g.add(at(box(1.52, 0.72, 0.03, 0xf7f0df), 0, 1.2, 0.05));
   return g;
 }

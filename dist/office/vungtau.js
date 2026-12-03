@@ -4,6 +4,9 @@ import * as THREE from '../vendor/three.module.min.js';
 import { GLTFLoader } from '../zoo/vendor/GLTFLoader.js';
 import { createChibiCharacter } from './chibi.js';
 import { CITY_PROPERTIES, CITY_PROPERTY_ORDER } from './data.js';
+import {
+  createRealisticTree, createGlowHalo, createAnimatedWaterMaterial, animateWaterMaterial,
+} from '../shared/realism.js';
 
 const CITY_PACK_FILES = {
   car: ['taxi', 'sedan', 'sedan-sports', 'suv', 'suv-luxury', 'hatchback-sports', 'van', 'delivery'],
@@ -196,81 +199,11 @@ function makeRoadTex(horizontal = false) {
 }
 
 export function createTropicalTree(scale = 1, variant = 0) {
-  const g = new THREE.Group();
-  const trunkMat = new THREE.MeshStandardMaterial({ color: '#7d5a3c', roughness: 0.88 });
-  const greens = ['#4e8f48', '#5fa352', '#3f7c3e'];
-  const leafMatA = new THREE.MeshStandardMaterial({ color: greens[variant % 3], roughness: 0.78 });
-  const leafMatB = new THREE.MeshStandardMaterial({ color: greens[(variant + 1) % 3], roughness: 0.76 });
-
-  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.28, 1.9, 7), trunkMat);
-  trunk.position.y = 0.95;
-  trunk.castShadow = true;
-  trunk.receiveShadow = true;
-  g.add(trunk);
-
-  const puffs = [
-    [0, 2.55, 0, 1.15, leafMatA],
-    [0.72, 2.2, 0.45, 0.82, leafMatB],
-    [-0.68, 2.25, 0.42, 0.85, leafMatA],
-    [0.25, 2.15, -0.72, 0.86, leafMatB],
-    [-0.4, 2.85, -0.2, 0.76, leafMatB],
-  ];
-  for (const [px, py, pz, r, m] of puffs) {
-    const sph = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 1), m);
-    sph.position.set(px, py, pz);
-    sph.scale.set(1.05, 0.82, 1.05);
-    sph.castShadow = true;
-    sph.receiveShadow = true;
-    g.add(sph);
-  }
-  g.scale.setScalar(scale);
-  return g;
+  return createRealisticTree('tropical', scale * 1.04, variant + 1);
 }
 
 export function createPalmTree(scale = 1, lean = 0.16) {
-  const g = new THREE.Group();
-  const trunkMat = new THREE.MeshStandardMaterial({ color: '#9c734c', roughness: 0.88 });
-  const leafMat = new THREE.MeshStandardMaterial({ color: '#3b8c4c', roughness: 0.72, side: THREE.DoubleSide });
-
-  let y = 0;
-  let offset = 0;
-  const segs = 6;
-  for (let i = 0; i < segs; i++) {
-    const rBot = 0.22 - i * 0.022;
-    const rTop = 0.19 - i * 0.022;
-    const seg = new THREE.Mesh(new THREE.CylinderGeometry(rTop, rBot, 0.82, 8), trunkMat);
-    offset += lean * (i * 0.12);
-    seg.position.set(offset, y + 0.38, 0);
-    seg.rotation.z = -lean * (0.4 + i * 0.12);
-    seg.castShadow = true;
-    g.add(seg);
-    y += 0.76;
-  }
-  const cocoMat = new THREE.MeshStandardMaterial({ color: '#6b4423', roughness: 0.75 });
-  for (let i = 0; i < 3; i++) {
-    const a = (i * Math.PI * 2) / 3;
-    const coco = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 8), cocoMat);
-    coco.position.set(offset + Math.cos(a) * 0.16, y - 0.08, Math.sin(a) * 0.16);
-    g.add(coco);
-  }
-  const crown = new THREE.Group();
-  crown.position.set(offset, y + 0.04, 0);
-  for (let i = 0; i < 7; i++) {
-    const angle = (i * Math.PI * 2) / 7;
-    const frondGroup = new THREE.Group();
-    frondGroup.rotation.y = angle;
-    const frond = new THREE.Mesh(new THREE.ConeGeometry(0.46, 2.35, 5), leafMat);
-    frond.scale.set(1.0, 1.0, 0.18);
-    frond.position.set(0.98, 0.12, 0);
-    frond.rotation.z = -Math.PI * 0.62;
-    frond.castShadow = true;
-    frondGroup.add(frond);
-    crown.add(frondGroup);
-  }
-  g.add(crown);
-  g.scale.setScalar(scale);
-  g.userData.crown = crown;
-  return g;
+  return createRealisticTree('palm', scale * 1.02, Math.abs(Math.round(lean * 1000)) + 7);
 }
 
 function createVungTauLighthouse() {
@@ -423,6 +356,7 @@ export class VungTauCity {
     this.pedestrians = [];
     this.streetLightBulbs = [];
     this.streetLampPools = [];
+    this.nightHalos = [];
     this.nightWindowMeshes = [];
     this.propertyGlowMats = [];
     this.headlights = [];
@@ -430,6 +364,8 @@ export class VungTauCity {
     this.lighthouse = null;
     this.propertyHitGroup = new THREE.Group();
     this.propertyUpgradeGroup = new THREE.Group();
+    this.heatmapGroup = new THREE.Group();
+    this.heatmapGroup.visible = false;
     this.propertyAnchors = new Map();
     this.lightingMode = 'day';
   }
@@ -442,6 +378,7 @@ export class VungTauCity {
     this.pedestrians = [];
     this.streetLightBulbs = [];
     this.streetLampPools = [];
+    this.nightHalos = [];
     this.nightWindowMeshes = [];
     this.propertyGlowMats = [];
     this.headlights = [];
@@ -449,6 +386,8 @@ export class VungTauCity {
     this.propertyAnchors.clear();
     this.propertyHitGroup = new THREE.Group();
     this.propertyUpgradeGroup = new THREE.Group();
+    this.heatmapGroup = new THREE.Group();
+    this.heatmapGroup.visible = false;
 
     this.lawnMat = new THREE.MeshStandardMaterial({ map: makeLawnTexture(), roughness: 0.92 });
     this.paverMat = new THREE.MeshStandardMaterial({ map: makePaverTexture(), roughness: 0.88 });
@@ -462,7 +401,39 @@ export class VungTauCity {
     this.buildTrafficVehicles();
     this.buildStreetPedestrians();
     this.buildOffshoreBoats();
-    this.root.add(this.propertyHitGroup, this.propertyUpgradeGroup);
+    this.root.add(this.propertyHitGroup, this.propertyUpgradeGroup, this.heatmapGroup);
+  }
+
+  setHeatmapMode(on, state) {
+    this.heatmapGroup.visible = !!on;
+    if (!on) return;
+    while (this.heatmapGroup.children.length) {
+      const c = this.heatmapGroup.children.pop();
+      c.geometry?.dispose?.();
+      c.material?.dispose?.();
+    }
+    const props = state?.properties || {};
+    for (const id of CITY_PROPERTY_ORDER) {
+      const p = CITY_PROPERTIES[id];
+      if (!p) continue;
+      const lvl = props[id] || 0;
+      const isHub = id === 'prop_lighthouse' || id === 'prop_tower';
+      const col = lvl > 0 ? '#22c55e' : isHub ? '#38bdf8' : '#f59e0b';
+      const radius = id === 'prop_lighthouse' ? 9.5 : 6.6;
+      const disc = new THREE.Mesh(
+        new THREE.CircleGeometry(radius, 32),
+        new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: lvl > 0 ? 0.28 : 0.22, depthWrite: false }),
+      );
+      disc.rotation.x = -Math.PI / 2;
+      disc.position.set(p.x, 0.14, p.z);
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(radius - 0.35, radius, 32),
+        new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.72, side: THREE.DoubleSide, depthWrite: false }),
+      );
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(p.x, 0.16, p.z);
+      this.heatmapGroup.add(disc, ring);
+    }
   }
 
   buildHorizonBackdrop() {
@@ -621,10 +592,8 @@ export class VungTauCity {
     wetSand.position.set(0, -0.68, 43.2);
     this.root.add(wetSand);
 
-    // 7. Vung Tau Turquoise Ocean (Z = 43.8 .. 220, y = -0.84)
-    const oceanMat = new THREE.MeshStandardMaterial({
-      color: '#1b9bb3', roughness: 0.26, metalness: 0.12,
-    });
+    // 7. Vung Tau Shimmering PBR Turquoise Ocean (Z = 43.8 .. 220, y = -0.84)
+    const oceanMat = createAnimatedWaterMaterial({ color: '#1b9bb3', opacity: 0.96, repeatX: 28, repeatY: 16 });
     const ocean = new THREE.Mesh(new THREE.PlaneGeometry(360, 180), oceanMat);
     ocean.rotation.x = -Math.PI / 2;
     ocean.position.set(0, -0.84, 132);
@@ -720,10 +689,10 @@ export class VungTauCity {
 
     // Full-scale boulevard street lamps (height ~4.55u) with warm glowing fixtures & road light pools
     const lampSpots = [
-      [-12.5, 15.8, 0], [12.5, 15.8, 0],
+      [-13.8, 15.8, 0], [14.8, 15.8, 0],
       [-12.5, 23.2, Math.PI], [12.5, 23.2, Math.PI],
       [-28, 23.2, Math.PI], [28, 23.2, Math.PI],
-      [15.8, -11, Math.PI / 2], [15.8, 2.5, Math.PI / 2],
+      [15.8, -11, Math.PI / 2], [15.8, 1.0, Math.PI / 2],
       [-15.8, -11, -Math.PI / 2], [-15.8, 4, -Math.PI / 2],
       [-10, -15.8, Math.PI], [10, -15.8, Math.PI],
     ];
@@ -744,6 +713,13 @@ export class VungTauCity {
         bulb.position.set(center.x, Math.max(2.5, lbox.max.y - 0.2), center.z);
         this.root.add(bulb);
         this.streetLightBulbs.push(bulbMat);
+
+        // Soft additive bloom halo around street lamp fixture at sunset & night
+        const halo = createGlowHalo('#fde68a', 3.4, 0.55);
+        halo.position.copy(bulb.position);
+        halo.visible = false;
+        this.root.add(halo);
+        this.nightHalos.push(halo);
 
         // Warm light pool cast down onto boulevard road/sidewalk at dusk & night
         const poolMat = new THREE.MeshBasicMaterial({
@@ -1354,6 +1330,10 @@ export class VungTauCity {
       pool.visible = isNight || isSunset;
       pool.material.opacity = isNight ? 0.36 : isSunset ? 0.14 : 0;
     }
+    for (const h of this.nightHalos) {
+      h.visible = isNight || isSunset;
+      h.material.opacity = isNight ? 0.58 : isSunset ? 0.24 : 0;
+    }
     for (const wm of this.nightWindowMeshes) {
       wm.visible = isNight || isSunset;
     }
@@ -1369,18 +1349,56 @@ export class VungTauCity {
   update(dt, timeSec, speedMult = 1) {
     const step = dt * (speedMult === 0 ? 0.15 : Math.min(2.2, speedMult));
 
-    // 1. Live 2-way Vung Tau road traffic (flush on recessed asphalt y = -0.055)
-    for (const v of this.vehicles) {
-      v.pos += v.lane.dir * v.speed * step;
-      if (v.lane.dir > 0 && v.pos > v.lane.max) v.pos = v.lane.min;
-      if (v.lane.dir < 0 && v.pos < v.lane.min) v.pos = v.lane.max;
-      const bounce = Math.sin(timeSec * 14 + v.phase) * 0.014;
+    // 1. Live 2-way Vung Tau road traffic with safe following distance & intersection yield (zero car ghosting!)
+    const INTERSECTIONS = [[-19.5, -19.5], [19.5, -19.5], [-19.5, 19.5], [19.5, 19.5]];
+    const vCoords = this.vehicles.map((v) => ({
+      v,
+      wx: v.lane.axis === 'x' ? v.pos : v.lane.fixed,
+      wz: v.lane.axis === 'x' ? v.lane.fixed : v.pos,
+    }));
+
+    for (let i = 0; i < vCoords.length; i++) {
+      const { v, wx, wz } = vCoords[i];
+      let blocked = false;
+      for (let j = 0; j < vCoords.length; j++) {
+        if (i === j) continue;
+        const u = vCoords[j].v;
+        if (u.lane === v.lane) {
+          const gap = (u.pos - v.pos) * v.lane.dir;
+          if (gap > 0 && gap < 5.4) { blocked = true; break; }
+        }
+      }
+      if (!blocked && v.lane.axis === 'z') {
+        for (const [ix, iz] of INTERSECTIONS) {
+          if (Math.abs(wx - ix) > 3.2) continue;
+          const distAhead = (iz - wz) * v.lane.dir;
+          if (distAhead > 3.5 && distAhead < 6.8) {
+            for (const other of vCoords) {
+              if (other.v.lane.axis === 'x' && Math.hypot(other.wx - ix, other.wz - iz) < 5.5) {
+                blocked = true;
+                break;
+              }
+            }
+          }
+          if (blocked) break;
+        }
+      }
+
+      if (!blocked) {
+        v.pos += v.lane.dir * v.speed * step;
+        if (v.lane.dir > 0 && v.pos > v.lane.max) v.pos = v.lane.min;
+        if (v.lane.dir < 0 && v.pos < v.lane.min) v.pos = v.lane.max;
+      }
+      const bounce = blocked ? 0 : Math.sin(timeSec * 14 + v.phase) * 0.014;
       if (v.lane.axis === 'x') {
         v.mesh.position.set(v.pos, -0.055 + bounce, v.lane.fixed);
       } else {
         v.mesh.position.set(v.lane.fixed, -0.055 + bounce, v.pos);
       }
     }
+
+    // Animate glistening PBR ocean wave bump ripples
+    if (this.oceanMat) animateWaterMaterial(this.oceanMat, dt, 0.024, 0.014);
 
     // 2. Promenade & beach pedestrians
     for (const p of this.pedestrians) {

@@ -3,13 +3,15 @@ import * as THREE from '../vendor/three.module.min.js';
 import { OrbitControls } from '../zoo/vendor/OrbitControls.js';
 import { GRID, ROOMS, FURNITURE, ROLES, CITY_PROPERTIES, CITY_PROPERTY_ORDER } from './data.js';
 import {
-  tileIndex, inBounds, furnitureFootprint, canPlaceFurniture, previewRoomPaint, findFurnitureAt, findMainEntrance, getPropertyIncome,
+  tileIndex, inBounds, getRoomAt, furnitureFootprint, canPlaceFurniture, previewRoomPaint, findFurnitureAt, findMainEntrance, getPropertyIncome,
 } from './sim.js';
 import { preloadAllModels, createFurnitureMesh } from './models3d.js';
 import { createChibiCharacter } from './chibi.js';
 import {
   VungTauCity, cloneCityAsset, createPalmTree, createTropicalTree, makeSignTexture,
 } from './vungtau.js';
+import { applySkyIBL, createAnimatedWaterMaterial, animateWaterMaterial } from '../shared/realism.js';
+import { VfxManager, WeatherSystem } from '../shared/vfx.js';
 
 const T = GRID.TILE;
 const HALF = (GRID.SIZE * T) / 2;
@@ -186,8 +188,13 @@ export class OfficeWorld {
     this.propertyPinEls = new Map();
     this.resetCamera(false);
 
-    // Lighting rig & Vung Tau coastal city surround
+    // Lighting rig, Sky IBL, VFX/Weather & Vung Tau coastal city surround
     this.setupLights();
+    applySkyIBL(this.renderer, this.scene, 'day');
+    this.vfx = new VfxManager(this.scene, 240);
+    this.weather = new WeatherSystem(this.scene, { area: 120, height: 42, dropCount: 600 });
+    this.weatherMode = 'sunny';
+    this.heatmapMode = false;
     this.vungTau = new VungTauCity(this.scene);
 
     // World groups
@@ -199,6 +206,8 @@ export class OfficeWorld {
     this.furnGroup = new THREE.Group();
     this.staffGroup = new THREE.Group();
     this.overlayGroup = new THREE.Group();
+    this.heatmapGroup = new THREE.Group();
+    this.heatmapGroup.visible = false;
     this.scene.add(
       this.campusGroup,
       this.outerGridGroup,
@@ -208,6 +217,7 @@ export class OfficeWorld {
       this.furnGroup,
       this.staffGroup,
       this.overlayGroup,
+      this.heatmapGroup,
     );
 
     // Reusable floor & architectural facade materials
@@ -239,7 +249,7 @@ export class OfficeWorld {
     this.asphaltMat = new THREE.MeshStandardMaterial({ color: '#47505c', roughness: 0.88 });
     this.hedgeMat = new THREE.MeshStandardMaterial({ color: '#448244', roughness: 0.86 });
     this.deckWoodMat = new THREE.MeshStandardMaterial({ color: '#a87648', roughness: 0.72 });
-    this.waterMat = new THREE.MeshStandardMaterial({ color: '#38bdf8', roughness: 0.16, metalness: 0.14 });
+    this.waterMat = createAnimatedWaterMaterial({ color: '#38bdf8', opacity: 0.92, repeatX: 3, repeatY: 2 });
 
     // Raycasting & Interaction state
     this.raycaster = new THREE.Raycaster();
@@ -386,7 +396,60 @@ export class OfficeWorld {
       this.hemi.intensity = 1.18;
       this.fill.intensity = 0.55;
     }
+    this._baseSunIntensity = this.sun.intensity;
+    this._baseHemiIntensity = this.hemi.intensity;
+    const iblMode = this.lightingMode === 'day' && this.weatherMode === 'rain'
+      ? 'rain'
+      : this.lightingMode === 'day' && this.weatherMode === 'cloudy'
+        ? 'cloudy'
+        : this.lightingMode;
+    applySkyIBL(this.renderer, this.scene, iblMode);
     this.syncCampusGlow();
+  }
+
+  setWeatherMode(mode) {
+    this.weatherMode = mode || 'sunny';
+    if (this.weather) this.weather.setWeather(this.weatherMode);
+    if (this.lightingMode === 'day') {
+      const skyHex = this.weatherMode === 'rain' ? '#899db0' : this.weatherMode === 'cloudy' ? '#b8ccd8' : '#dbe9ef';
+      this.scene.background.set(skyHex);
+      if (this.scene.fog) this.scene.fog.color.set(skyHex);
+      applySkyIBL(this.renderer, this.scene, this.weatherMode === 'rain' ? 'rain' : this.weatherMode === 'cloudy' ? 'cloudy' : 'day');
+    }
+  }
+
+  setHeatmapMode(on, state) {
+    this.heatmapMode = !!on;
+    this.heatmapGroup.visible = this.heatmapMode && this.cutawayMode;
+    if (this.vungTau) this.vungTau.setHeatmapMode(this.heatmapMode, state);
+    if (this.heatmapMode && state) this.rebuildInteriorHeatmap(state);
+  }
+
+  rebuildInteriorHeatmap(state) {
+    disposeGroup(this.heatmapGroup);
+    if (!state) return;
+    const roomScores = {};
+    for (const f of state.furniture) {
+      const def = FURNITURE[f.type];
+      const rm = getRoomAt(state, f.x, f.z);
+      if (!rm || !def) continue;
+      roomScores[rm] = (roomScores[rm] || 0) + (def.comfort || 0) + (def.prestige || 0) * 0.4 + (def.roomBoost ? 24 : 0);
+    }
+    const geo = new THREE.PlaneGeometry(T * 0.94, T * 0.94);
+    for (let z = 0; z < GRID.SIZE; z++) {
+      for (let x = 0; x < GRID.SIZE; x++) {
+        const rm = state.grid[tileIndex(x, z)];
+        if (!rm) continue;
+        const sc = roomScores[rm] || 0;
+        const col = sc >= 45 ? '#22c55e' : sc >= 20 ? '#eab308' : '#ef4444';
+        const mat = new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.30, depthWrite: false });
+        const tile = new THREE.Mesh(geo, mat);
+        const wp = gridToWorld(x, z);
+        tile.rotation.x = -Math.PI / 2;
+        tile.position.set(wp.x, 0.048, wp.z);
+        this.heatmapGroup.add(tile);
+      }
+    }
   }
 
   syncCutawayButton() {
@@ -1931,9 +1994,10 @@ export class OfficeWorld {
         let sx = (p.x * 0.5 + 0.5) * cw;
         let sy = (-p.y * 0.5 + 0.5) * ch;
         if (sx < -60 || sx > cw + 60 || sy < 56 || sy > ch - 96) continue;
-        // Clamp gently within viewport safe margins so edge pins never clip under HUD or off-screen!
+        // Clamp gently within viewport safe margins so edge pins never clip under HUD, Event Pill, or off-screen!
+        const topSafe = (state.activeEvent || (state.weather && state.weather !== 'sunny')) ? 114 : 96;
         sx = Math.max(115, Math.min(cw - 115, sx));
-        sy = Math.max(96, Math.min(ch - 108, sy));
+        sy = Math.max(topSafe, Math.min(ch - 108, sy));
 
         activeIds.add(id);
         const lvl = props[id] || 0;
@@ -2116,15 +2180,30 @@ export class OfficeWorld {
   render(state, dt, timeSec) {
     if (state.dirtyWorld) {
       this.rebuildWorld(state);
+      if (this.heatmapMode) this.setHeatmapMode(true, state);
     } else if (state.dirtyCity && this.vungTau) {
       this.vungTau.syncOwnedProperties(state);
+      if (this.heatmapMode) this.vungTau.setHeatmapMode(true, state);
       state.dirtyCity = false;
     }
     this.controls.update();
     this.updateAutoRoofByZoom();
+    this.heatmapGroup.visible = this.heatmapMode && this.cutawayMode;
     this.syncStaff(state, dt, timeSec);
     this.syncPropertyPins(state);
     if (this.vungTau) this.vungTau.update(dt, timeSec, state.speed);
+    if (this.waterMat) animateWaterMaterial(this.waterMat, dt, 0.025, 0.018);
+    if (this.vfx) this.vfx.update(dt);
+    if (this.weather) {
+      if (state.weather && state.weather !== this.weatherMode) this.setWeatherMode(state.weather);
+      const wi = this.weather.update(dt, this.controls.target.x, this.controls.target.z);
+      if (this._baseSunIntensity) {
+        this.sun.intensity = this._baseSunIntensity * wi.sunScale;
+        this.hemi.intensity = this._baseHemiIntensity * (wi.mode === 'rain' ? 0.85 : 1);
+      }
+      if (this.asphaltMat) this.asphaltMat.roughness = 0.88 - wi.rainAmount * 0.42;
+      if (this.paverWalkMat) this.paverWalkMat.roughness = 0.86 - wi.rainAmount * 0.36;
+    }
     for (const palm of this.campusPalms) {
       if (palm.group.userData.crown) {
         palm.group.userData.crown.rotation.z = Math.sin(timeSec * 1.3 + palm.phase) * 0.04;

@@ -71,6 +71,9 @@
 <!-- Live Active Projects Tracker -->
 <section id="project-tracker" class="project-tracker" aria-label="Dự án đang triển khai"></section>
 
+<!-- Live Vung Tau City Event & Weather Pill -->
+<div id="city-event-pill" class="city-event-pill" hidden aria-live="polite"></div>
+
 <!-- Active Tool Mode Banner -->
 <div id="mode-banner" class="mode-banner" hidden>
   <span id="mode-text"></span>
@@ -103,6 +106,15 @@
   </button>
   <button type="button" id="cycle-lighting" title="Đổi ánh sáng: Ban ngày / Hoàng hôn / Tăng ca tối">
     <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+  </button>
+  <button type="button" id="cycle-weather" title="Đổi thời tiết: Nắng đẹp / Nhiều mây / Mưa nhiệt đới" aria-label="Đổi thời tiết">
+    <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 16.2A4.5 4.5 0 0 0 17.5 8h-1.8A7 7 0 1 0 4 14.9"/><path d="M8 19v2M12 17v4M16 19v2"/></svg>
+  </button>
+  <button type="button" id="toggle-heatmap" aria-pressed="false" title="Bản đồ nhiệt: Hiệu suất phòng & Giá trị BĐS Vũng Tàu (H)" aria-label="Bản đồ nhiệt">
+    <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2c.7 3 4 4.5 4 9a4 4 0 1 1-8 0c0-1.5.5-2.8 1.3-3.8C9.8 9.2 11 9.5 11.4 8 11.9 6.2 11.4 4 12 2z"/></svg>
+  </button>
+  <button type="button" id="toggle-mute" aria-pressed="false" title="Bật / Tắt âm thanh hiệu ứng & sóng biển Bãi Sau" aria-label="Âm thanh">
+    <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
   </button>
 </aside>
 

@@ -72,5 +72,21 @@ const paintRect = (sim, x0, z0, x1, z1, type) => { for (let x = x0; x <= x1; x +
   adm.actions.placeItem(h2.id, 'climb', 10, 45); adm.actions.buyAnimal(listing(adm, 'elephant', 'F', 20), h2.id);
   check(adm.state.money === m0 && h2.items.length === 1 && adm.state.animals.length === 1, 'admin: everything free and unlocked, steel fence allowed');
 }
+// 4. Dynamic weather & zoo events business logic + save/load integrity.
+{
+  const sim = createSim(); sim.load(null); const A = sim.actions;
+  A.addPath([0, 44], [0, 26]);
+  const h = A.createHabitat([[-3, 27], [-18, 27], [-18, 14], [-3, 14]]);
+  h.water = 50;
+  A.setWeather('rain');
+  check(sim.state.weather === 'rain', 'weather switches cleanly to rain');
+  sim.step(10);
+  check(h.water > 50, `tropical rain naturally refills habitat water (${h.water.toFixed(1)})`);
+  const ev = A.triggerEvent('tropical_rain');
+  check(!!ev && sim.state.event.id === 'tropical_rain', 'zoo event triggers with clear duration');
+  const snap = sim.snapshot();
+  const sim2 = createSim(); sim2.load(JSON.parse(JSON.stringify(snap)));
+  check(sim2.state.weather === 'rain' && sim2.state.event?.id === 'tropical_rain', 'save and load preserve weather and active zoo event');
+}
 console.log(fails ? `\n${fails} failed` : '\nall passed');
 process.exit(fails ? 1 : 0);

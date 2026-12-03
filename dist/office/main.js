@@ -4,11 +4,16 @@ import {
   paintRoomRect, clearRoomCell, placeFurniture, removeFurniture,
   hireStaff, trainStaff, boostStaff, fireStaff,
   commandStaffGoTo, commandStaffCoffee, commandStaffPresent, commandStaffServer, commandStaffChat,
-  acceptContract, cancelContract, buyOrUpgradeProperty, upgradeHqFloor, pushToast,
+  acceptContract, cancelContract, buyOrUpgradeProperty, upgradeHqFloor, setWeather, pushToast,
 } from './sim.js';
+import { CITY_PROPERTIES } from './data.js';
 import { buildShowcaseOffice, buildStartupOffice } from './showcase.js';
 import { OfficeWorld, gridToWorld } from './world.js';
 import { OfficeUI } from './ui.js';
+import { audio } from '../shared/audio.js';
+
+const WEATHER_MODES = ['sunny', 'cloudy', 'rain'];
+const WEATHER_LABELS = { sunny: 'Nắng đẹp Bãi Sau', cloudy: 'Mây biển dịu mát', rain: 'Mưa nhiệt đới Vũng Tàu' };
 
 const params = new URLSearchParams(window.location.search);
 const isAdmin = params.has('admin');
@@ -38,22 +43,34 @@ const world = new OfficeWorld(worldContainer, popupLayer, {
   },
   onRoomPaint(x0, z0, x1, z1, roomType) {
     const res = paintRoomRect(state, x0, z0, x1, z1, roomType);
-    if (!res.ok && res.reason) pushToast(state, res.reason, 'warn');
+    if (!res.ok && res.reason) { pushToast(state, res.reason, 'warn'); audio.play('warn'); }
+    else if (res.ok) {
+      const wp = gridToWorld((x0 + x1) / 2, (z0 + z1) / 2);
+      world.vfx.burstDust(wp.x, 0.2, wp.z, 18);
+      audio.play('build');
+    }
     ui.syncToolBanner(world.tool);
     saveState(state);
   },
   onPlaceFurniture(type, x, z, rot) {
     const res = placeFurniture(state, type, x, z, rot);
-    if (!res.ok && res.reason) pushToast(state, res.reason, 'warn');
+    if (!res.ok && res.reason) { pushToast(state, res.reason, 'warn'); audio.play('warn'); }
+    else if (res.ok) {
+      const wp = gridToWorld(x, z);
+      world.vfx.burstDust(wp.x, 0.2, wp.z, 12);
+      audio.play('build');
+    }
     saveState(state);
   },
   onDemolish(cell, furnId) {
     if (furnId) {
       const res = removeFurniture(state, furnId);
       if (!res.ok && res.reason) pushToast(state, res.reason, 'warn');
+      else audio.play('demolish');
     } else if (cell) {
       const res = clearRoomCell(state, cell.x, cell.z);
       if (!res.ok && res.reason) pushToast(state, res.reason, 'warn');
+      else audio.play('demolish');
     }
     saveState(state);
   },
@@ -146,8 +163,28 @@ ui = new OfficeUI({
     const idx = (LIGHT_MODES.indexOf(state.lighting || 'day') + 1) % LIGHT_MODES.length;
     state.lighting = LIGHT_MODES[idx];
     world.setLightingMode(state.lighting);
+    audio.play('click');
     pushToast(state, `Ánh sáng: ${LIGHT_LABELS[state.lighting]}`, 'info');
     saveState(state);
+  },
+  onCycleWeather() {
+    const idx = (WEATHER_MODES.indexOf(state.weather || 'sunny') + 1) % WEATHER_MODES.length;
+    const next = WEATHER_MODES[idx];
+    setWeather(state, next);
+    world.setWeatherMode(next);
+    audio.setRain(next === 'rain');
+    audio.play('click');
+    pushToast(state, `Thời tiết: ${WEATHER_LABELS[next]}`, 'info');
+    ui.update(state);
+    saveState(state);
+  },
+  onToggleHeatmap(on) {
+    world.setHeatmapMode(on, state);
+    audio.play('click');
+    pushToast(state, on ? 'Đã bật Bản đồ nhiệt (Hiệu suất phòng & ROI BĐS Vũng Tàu)' : 'Đã tắt Bản đồ nhiệt', 'info');
+  },
+  onToggleMute() {
+    return audio.toggleMute();
   },
   onHire(role) {
     const res = hireStaff(state, role);
@@ -185,7 +222,12 @@ ui = new OfficeUI({
   },
   onBuyProperty(propId) {
     const res = buyOrUpgradeProperty(state, propId);
-    if (!res.ok && res.reason) pushToast(state, res.reason, 'warn');
+    if (!res.ok && res.reason) { pushToast(state, res.reason, 'warn'); audio.play('warn'); }
+    else if (res.ok) {
+      const pdef = CITY_PROPERTIES[propId];
+      if (pdef) world.vfx.burstConfetti(pdef.x, 3.2, pdef.z, 34);
+      audio.play('upgrade');
+    }
     saveState(state);
     ui.update(state);
   },
@@ -193,6 +235,7 @@ ui = new OfficeUI({
     const res = upgradeHqFloor(state);
     if (!res.ok && res.reason) {
       pushToast(state, res.reason, 'warn');
+      audio.play('warn');
       return;
     }
     // Frame the newly constructed multi-story HQ exterior cleanly so the player immediately sees the new floor!
@@ -205,6 +248,8 @@ ui = new OfficeUI({
     world.controls.target.set(0, 2.2, 0.5);
     world.applyIsoAngle(0, 0.46);
     state.dirtyWorld = true;
+    world.vfx.burstConfetti(0, (state.hqFloors || 2) * 2.55 + 1.0, 0, 44);
+    audio.play('upgrade');
     saveState(state);
     ui.update(state);
   },
@@ -283,6 +328,12 @@ window.addEventListener('keydown', (e) => {
     const isCity = world.toggleCityView();
     const btn = document.getElementById('cam-city');
     if (btn) btn.setAttribute('aria-pressed', String(!!isCity));
+  } else if (k === 'h') {
+    const next = !world.heatmapMode;
+    world.setHeatmapMode(next, state);
+    const btn = document.getElementById('toggle-heatmap');
+    if (btn) btn.setAttribute('aria-pressed', String(next));
+    audio.play('click');
   }
 });
 
@@ -293,21 +344,37 @@ window.addEventListener('keydown', (e) => {
       loadingText.textContent = `Đang tải mô hình 3D (${loaded}/${total})…`;
     });
     world.setLightingMode(state.lighting || 'day');
+    world.setWeatherMode(state.weather || 'sunny');
     world.rebuildWorld(state);
+    audio.setAmbient('coastal');
+    audio.setRain(state.weather === 'rain');
+    const muteBtn = document.getElementById('toggle-mute');
+    if (muteBtn) muteBtn.setAttribute('aria-pressed', String(audio.isMuted()));
     ui.update(state);
     loadingEl.classList.add('hide');
 
     // Expose safe debug hook for automated QA screenshots
-    window.__OFFICE__ = { getState: () => state, world, ui };
+    window.__OFFICE__ = { getState: () => state, world, ui, audio };
 
     let last = performance.now();
     let saveAccum = 0;
     let uiAccum = 0;
+    let prevCompleted = state.stats.completedContracts || 0;
+    let prevWeather = state.weather || 'sunny';
 
     function frame(now) {
       const dt = Math.min(0.08, (now - last) / 1000);
       last = now;
       tick(state, dt);
+      if ((state.stats.completedContracts || 0) > prevCompleted) {
+        prevCompleted = state.stats.completedContracts;
+        world.vfx.burstConfetti(0, 1.8, 0, 36);
+        audio.play('success');
+      }
+      if ((state.weather || 'sunny') !== prevWeather) {
+        prevWeather = state.weather || 'sunny';
+        audio.setRain(prevWeather === 'rain');
+      }
       world.render(state, dt, now / 1000);
 
       uiAccum += dt;

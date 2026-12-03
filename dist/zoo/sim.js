@@ -17,9 +17,48 @@ export const NEED_LABELS = { food: 'Thức ăn', water: 'Nước uống', social
 export const GUEST_NEEDS = { hunger: 'Đói', thirst: 'Khát', toilet: 'Cần vệ sinh', energy: 'Sức lực' };
 const NEED_WEIGHTS = { food: 0.16, water: 0.12, social: 0.13, habitat: 0.15, shelter: 0.10, enrich: 0.11, health: 0.09, clean: 0.07, stress: 0.07 };
 
+export const ZOO_EVENTS = {
+  family_day: {
+    id: 'family_day',
+    title: 'Ngày Hội Gia Đình',
+    desc: '+35% lượng khách tham quan & +25% doanh thu quầy lưu niệm.',
+    days: 2,
+    guestMult: 1.35,
+    giftMult: 1.25,
+  },
+  bio_inspect: {
+    id: 'bio_inspect',
+    title: 'Đoàn Bảo Tồn Khảo Sát',
+    desc: '+30% tiền quyên góp giáo dục & thưởng +20 Bảo tồn nếu phúc lợi ≥ 70%.',
+    days: 2,
+    donationMult: 1.30,
+    ccBonus: 20,
+  },
+  summer_heat: {
+    id: 'summer_heat',
+    title: 'Nắng Đẹp Mùa Hè',
+    desc: 'Trời nắng rực rỡ: +40% doanh thu quầy nước giải khát, thú uống nước nhiều hơn.',
+    days: 2,
+    weather: 'sunny',
+    drinkMult: 1.40,
+    waterDrainMult: 1.18,
+  },
+  tropical_rain: {
+    id: 'tropical_rain',
+    title: 'Mưa Rào Nhiệt Đới',
+    desc: 'Mưa mát tự bổ sung nước chuồng (+0.8/giây), +25% khách mua đồ uống/quà trú mưa.',
+    days: 2,
+    weather: 'rain',
+    shopMult: 1.25,
+  },
+};
+const ZOO_EVENT_IDS = Object.keys(ZOO_EVENTS);
+const WEATHER_MODES = ['sunny', 'cloudy', 'rain'];
+
 export function freshState() {
   return {
     v: 3, money: START_MONEY, cc: START_CC, time: 0, speed: 1, nextId: 10, seenTips: false,
+    weather: 'sunny', event: null,
     entry: 12, prices: { food: FACILITIES.food.price, drink: FACILITIES.drink.price, gift: FACILITIES.gift.price },
     terrain: null, paths: [{ id: 1, a: STARTER_PATH[0], b: STARTER_PATH[1] }], habitats: [], animals: [], facilities: [], litter: [],
     visitors: [], happy: 70,
@@ -265,6 +304,12 @@ export function createSim({ admin = false, emit = () => {} } = {}) {
   function decide(v) {
     const g = graph();
     if (!g.nodes.has(v.node)) { const n = nearestNode([v.x, v.z]); if (!n) return; v.node = n.k; v.target = [n.x, n.z]; v.route = []; return; }
+    // If guest stepped slightly off-path to a facility stand, return to the nearest path point first (never cut across grass!)
+    const npNow = nearestPath([v.x, v.z]);
+    if (npNow.point && npNow.d > PATH_WIDTH * 0.65 && (!v.goal || v.goal.kind !== 'facility')) {
+      const nBack = nearestNode(npNow.point);
+      if (nBack) { v.node = nBack.k; v.route = []; v.final = null; v.target = [npNow.point[0], npNow.point[1]]; return; }
+    }
     if (v.goal?.kind === 'exit') { if (v.node === g.entrance) { v.gone = true; return; } if (setRoute(v, g.entrance)) return; v.goal = null; }
     if (v.age > v.stay || v.happy < 18 || v.needs.energy < 3) { v.goal = { kind: 'exit' }; v.thought = v.happy < 18 ? 'Chán quá, về thôi.' : 'Hôm nay vui ghê, về nhà thôi.'; if (v.node === g.entrance) { v.gone = true; return; } if (setRoute(v, g.entrance)) return; }
     // The most pressing need sends them to the nearest facility for it.
@@ -293,7 +338,12 @@ export function createSim({ admin = false, emit = () => {} } = {}) {
     if ((f.condition ?? 100) < 15) { v.happy -= 4; v.thought = `${FACILITIES[f.type].name} hỏng rồi!`; v.refused[f.type] = state.time + 25; return; }
     const def = FACILITIES[f.type]; const price = state.prices[f.type] ?? 0;
     if (def.price && price > def.price * 1.8) { v.happy -= 3; v.thought = `${def.name} bán đắt quá, thôi khỏi.`; v.refused[f.type] = state.time + 30; return; }
-    if (def.price) { state.money += price; state.ledger.today.shops += price; incomeAcc += price; v.spent += price; }
+    if (def.price) {
+      const ev = state.event ? ZOO_EVENTS[state.event.id] : null;
+      const mult = (f.type === 'drink' && ev?.drinkMult ? ev.drinkMult : 1) * (ev?.shopMult || 1) * (state.weather === 'rain' ? 1.15 : 1);
+      const earned = Math.round(price * mult);
+      state.money += earned; state.ledger.today.shops += earned; incomeAcc += earned; v.spent += earned;
+    }
     if (need === 'hunger') { v.needs.hunger = 0; v.thought = 'Đồ ăn ngon quá!'; if (!state.facilities.some((x) => x.type === 'bin' && dist([x.x, x.z], [v.x, v.z]) < 12) && Math.random() < 0.6) dropLitter(v); }
     if (need === 'thirst') { v.needs.thirst = 0; v.needs.toilet += 25; v.thought = 'Mát cả người.'; }
     if (need === 'toilet') { v.needs.toilet = 0; v.thought = 'Nhẹ cả người.'; }
@@ -320,7 +370,9 @@ export function createSim({ admin = false, emit = () => {} } = {}) {
     const open = state.habitats.filter((h) => info.stats.get(h.id).gate && info.stats.get(h.id).animals.length);
     const r = state.entry / info.fairEntry;
     const priceFactor = r <= 1 ? 1 + (1 - r) * 0.25 : Math.max(0.12, 1 - (r - 1) * 0.9);
-    const target = open.length ? Math.min(MAX_GUESTS, (6 + info.appeal * 1.4 * (0.6 + info.rating * 0.15)) * priceFactor * (0.55 + (info.happy / 100) * 0.6) * (info.escaped ? 0.7 : 1)) : 2;
+    const ev = state.event ? ZOO_EVENTS[state.event.id] : null;
+    const guestBoost = (ev?.guestMult || 1) * (state.weather === 'rain' ? 0.92 : 1);
+    const target = open.length ? Math.min(MAX_GUESTS, (6 + info.appeal * 1.4 * (0.6 + info.rating * 0.15)) * priceFactor * (0.55 + (info.happy / 100) * 0.6) * (info.escaped ? 0.7 : 1) * guestBoost) : 2;
     spawnAcc += target / 85;
     while (spawnAcc >= 1) { spawnAcc -= 1; if (state.visitors.length < MAX_GUESTS) spawnGuest(); }
     for (const v of state.visitors) {
@@ -342,7 +394,8 @@ export function createSim({ admin = false, emit = () => {} } = {}) {
         const chance = (h.board ? 0.5 : 0.15) + (hasDonation ? 0.3 : 0) + (hasSpeaker ? 0.15 : 0);
         if (Math.random() < Math.min(0.9, chance * (v.happy / 100))) {
           const baseGift = (h.board ? 6 : 3) + (hasDonation ? 5 : 0) + (hasSpeaker ? 4 : 0);
-          const gift = Math.round(baseGift * (0.5 + v.happy / 100));
+          const evDon = state.event && ZOO_EVENTS[state.event.id]?.donationMult ? ZOO_EVENTS[state.event.id].donationMult : 1;
+          const gift = Math.round(baseGift * (0.5 + v.happy / 100) * evDon);
           state.money += gift; state.ledger.today.donations += gift; incomeAcc += gift; v.spent += gift;
           if (hasDonation) v.thought = `Thả ${gift} xu vào thùng quyên góp ủng hộ ${name.toLowerCase()}!`;
           else if (hasSpeaker) v.thought = `Nghe loa thuyết minh về ${name.toLowerCase()} hay quá, mình góp chút tiền.`;
@@ -351,7 +404,11 @@ export function createSim({ admin = false, emit = () => {} } = {}) {
       }
       for (const f of state.facilities) {
         if (f.type !== 'gift' || v.boughtGift || (f.condition ?? 100) < 15 || Math.abs(f.x - v.x) > 5 || Math.abs(f.z - v.z) > 5) continue;
-        if (v.happy > 60 && Math.random() < 0.25 && state.prices.gift <= FACILITIES.gift.price * 1.8) { v.boughtGift = true; state.money += state.prices.gift; state.ledger.today.shops += state.prices.gift; incomeAcc += state.prices.gift; v.spent += state.prices.gift; v.thought = 'Mua được món quà xinh quá.'; }
+        if (v.happy > 60 && Math.random() < 0.25 && state.prices.gift <= FACILITIES.gift.price * 1.8) {
+          const evGift = state.event && ZOO_EVENTS[state.event.id]?.giftMult ? ZOO_EVENTS[state.event.id].giftMult : 1;
+          const paid = Math.round(state.prices.gift * evGift);
+          v.boughtGift = true; state.money += paid; state.ledger.today.shops += paid; incomeAcc += paid; v.spent += paid; v.thought = 'Mua được món quà xinh quá.';
+        }
       }
       let near = 0; for (const l of state.litter) if (Math.abs(l.x - v.x) < 6 && Math.abs(l.z - v.z) < 6) near += 1;
       if (near >= 3) { v.happy -= 0.3; if (Math.random() < 0.05) v.thought = 'Lối đi bẩn quá.'; }
@@ -367,9 +424,13 @@ export function createSim({ admin = false, emit = () => {} } = {}) {
   // ---------- One second ----------
   function tick() {
     recompute();
+    const waterDrainMult = state.event && ZOO_EVENTS[state.event.id]?.waterDrainMult ? ZOO_EVENTS[state.event.id].waterDrainMult : 1;
+    const rainRefill = state.weather === 'rain' ? 0.8 : 0;
     for (const h of state.habitats) {
       const st = info.stats.get(h.id); const n = st.animals.reduce((s, a) => s + (isAdult(a) ? 1 : 0.5), 0);
-      h.food = clamp(h.food - 0.22 * n, 0, 100); h.water = clamp(h.water - 0.28 * n, 0, 100); h.clean = clamp(h.clean - 0.05 * n, 0, 100);
+      h.food = clamp(h.food - 0.22 * n, 0, 100);
+      h.water = clamp(h.water - 0.28 * n * waterDrainMult + rainRefill, 0, 100);
+      h.clean = clamp(h.clean - 0.05 * n, 0, 100);
       if (info.covered.has(h.id)) {
         if (h.food < 65) { h.food = 100; emit('keeper', { hab: h.id }); }
         if (h.water < 60) h.water = st.water ? 100 : 80;
@@ -443,8 +504,48 @@ export function createSim({ admin = false, emit = () => {} } = {}) {
     state.stats.bestProfit = Math.max(state.stats.bestProfit, profit);
     state.ledger.today = blankDay();
     toast(`Ngày ${day() - 1}: thu ${fmt(income)}, chi ${fmt(expense)}, ${profit >= 0 ? 'lãi' : 'lỗ'} ${fmt(Math.abs(profit))}.`, profit >= 0 ? '' : 'warn');
+    // Dynamic Weather & Random Zoo Events cycle
+    if (state.event) {
+      state.event.daysLeft -= 1;
+      if (state.event.daysLeft <= 0) {
+        const ended = state.event.title;
+        state.event = null;
+        toast(`Sự kiện “${ended}” đã kết thúc.`);
+        emit('event', { event: null });
+      }
+    } else if (state.animals.length > 0 && Math.random() < 0.42) {
+      triggerZooEvent(pick(ZOO_EVENT_IDS));
+    } else if (Math.random() < 0.35) {
+      const nextW = pick(WEATHER_MODES);
+      if (nextW !== state.weather) {
+        state.weather = nextW;
+        emit('weather', { weather: nextW });
+      }
+    }
     refreshMarket(false);
     emit('day', {});
+  }
+  function triggerZooEvent(id) {
+    const def = ZOO_EVENTS[id];
+    if (!def) return null;
+    state.event = { id: def.id, title: def.title, desc: def.desc, daysLeft: def.days };
+    if (def.weather) {
+      state.weather = def.weather;
+      emit('weather', { weather: def.weather });
+    }
+    if (def.ccBonus && state.animals.length) {
+      const avgW = state.animals.reduce((s, a) => s + a.welfare, 0) / state.animals.length;
+      if (avgW >= 70) {
+        state.cc += def.ccBonus;
+        toast(`🌿 ${def.title}: đàn thú đạt phúc lợi ${Math.round(avgW)}% — thưởng ngay +${def.ccBonus} Bảo tồn!`, 'good');
+      } else {
+        toast(`🌿 ${def.title}: ${def.desc}`, 'good');
+      }
+    } else {
+      toast(`✨ Sự kiện sở thú: ${def.title} — ${def.desc}`, 'good');
+    }
+    emit('event', { event: state.event });
+    return state.event;
   }
   function breed(h) {
     const st = habitatStats(h); const bySpecies = {}; st.animals.forEach((a) => (bySpecies[a.species] ||= []).push(a));
@@ -688,6 +789,12 @@ export function createSim({ admin = false, emit = () => {} } = {}) {
     setEntry(v) { state.entry = clamp(Math.round(v), 0, 60); },
     setPrice(type, v) { state.prices[type] = clamp(Math.round(v), 0, 60); },
     startResearch(id) { const r = state.research; const def = RESEARCH[id]; if (r.done.includes(id)) return; r.active[def.track] = id; toast(`Bắt đầu nghiên cứu: ${def.name}.`); researchPoints(def.track, 0); },
+    setWeather(mode) {
+      if (!WEATHER_MODES.includes(mode)) return;
+      state.weather = mode;
+      emit('weather', { weather: mode });
+    },
+    triggerEvent: (id) => triggerZooEvent(id),
     refreshMarket: () => refreshMarket(true),
   };
 
@@ -700,8 +807,12 @@ export function createSim({ admin = false, emit = () => {} } = {}) {
     if (dayAcc >= DAY_SECONDS) { dayAcc -= DAY_SECONDS; newDay(); }
   }
   function load(saved) {
-    if (saved && saved.v === 3) state = { ...freshState(), ...saved, speed: 1, visitors: [] };
-    else state = freshState();
+    if (saved && saved.v === 3) {
+      state = { ...freshState(), ...saved, speed: 1, visitors: [] };
+      if (!WEATHER_MODES.includes(state.weather)) state.weather = 'sunny';
+    } else {
+      state = freshState();
+    }
     grid = state.terrain ? decodeGrid(state.terrain) : new Uint8Array(N * N);
     if (admin) state.research.done = Object.keys(RESEARCH);
     dayAcc = state.time % DAY_SECONDS; G = null; dirty();

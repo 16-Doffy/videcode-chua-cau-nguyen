@@ -1,7 +1,7 @@
 // Automated unit & simulation tests for Third's Office (headless, zero WebGL).
 import assert from 'node:assert/strict';
 import {
-  GRID, ROOMS, FURNITURE, ROLES, HQ_FLOORS, CITY_PROPERTIES, CITY_PROPERTY_ORDER,
+  GRID, ROOMS, FURNITURE, ROLES, HQ_FLOORS, CITY_PROPERTIES, CITY_PROPERTY_ORDER, CITY_EVENTS,
   countFloorTiles, countOwnedProperties,
 } from '../dist/office/data.js';
 import {
@@ -10,7 +10,7 @@ import {
   hireStaff, trainStaff, boostStaff, fireStaff,
   commandStaffGoTo, commandStaffCoffee, commandStaffPresent, commandStaffServer, commandStaffChat,
   refreshAvailableContracts, acceptContract,
-  getPropertyIncome, buyOrUpgradeProperty, upgradeHqFloor,
+  getPropertyIncome, buyOrUpgradeProperty, upgradeHqFloor, setWeather, triggerCityEvent,
   findPath, computeMetrics, tick, serializeState,
 } from '../dist/office/sim.js';
 import { buildShowcaseOffice, buildStartupOffice } from '../dist/office/showcase.js';
@@ -268,6 +268,43 @@ test('Multi-floor HQ upgrades (1 -> 2 -> 3) boost work speed, MRR, goals, and se
   assert.equal(sbProp.ok, true);
   assert.equal(sbProp.cost, 0);
   assert.equal(sb.stats.totalSpent, 0);
+});
+
+test('Dynamic Vung Tau weather & city events obey realistic indoor/outdoor business logic and expire cleanly', () => {
+  const s = buildShowcaseOffice();
+  s.money = 50000;
+  buyOrUpgradeProperty(s, 'prop_beachbar');
+  buyOrUpgradeProperty(s, 'prop_cafe');
+  buyOrUpgradeProperty(s, 'prop_hotel');
+
+  const sunnyBar = getPropertyIncome(s, 'prop_beachbar');
+  const sunnyCafe = getPropertyIncome(s, 'prop_cafe');
+  const sunnyHotel = getPropertyIncome(s, 'prop_hotel');
+
+  // Rain shifts demand realistically: outdoor Beach Bar dips (-15%), indoor Cafe & Hotel rise (+15%)!
+  assert.equal(setWeather(s, 'rain').ok, true);
+  assert.ok(getPropertyIncome(s, 'prop_beachbar') < sunnyBar, 'rain dips outdoor Beach Bar');
+  assert.ok(getPropertyIncome(s, 'prop_cafe') > sunnyCafe, 'rain boosts indoor Cafe');
+  assert.ok(getPropertyIncome(s, 'prop_hotel') > sunnyHotel, 'rain boosts indoor Hotel');
+
+  // Sea Festival event sets sunny weather and boosts all tourism properties (+35%) & visitor tips
+  const ev = triggerCityEvent(s, 'sea_festival');
+  assert.equal(ev.id, 'sea_festival');
+  assert.equal(s.weather, 'sunny');
+  assert.ok(getPropertyIncome(s, 'prop_beachbar') > sunnyBar, 'Sea Festival boosts Beach Bar');
+  const mFest = computeMetrics(s);
+  assert.ok(mFest.empireVisitorTipBonus >= CITY_EVENTS.sea_festival.visitorTipBonus);
+
+  // VC Summit boosts contract payout bonus & work speed
+  triggerCityEvent(s, 'vc_summit');
+  const mVc = computeMetrics(s);
+  assert.ok(mVc.contractBonus >= CITY_EVENTS.vc_summit.contractBonus);
+  assert.ok(mVc.empireWorkBonus >= CITY_EVENTS.vc_summit.workBonus);
+
+  // Serialization preserves weather & activeEvent cleanly
+  const parsed = JSON.parse(serializeState(s));
+  assert.equal(parsed.weather, s.weather);
+  assert.equal(parsed.activeEvent.id, 'vc_summit');
 });
 
 console.log(`All ${passed} Third’s Office simulation tests passed!`);
