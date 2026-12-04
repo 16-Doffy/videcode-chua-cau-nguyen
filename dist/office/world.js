@@ -1,17 +1,22 @@
 // Third's Office — 3D Isometric Architectural HQ, Dynamic Corporate Campus & Vung Tau World Renderer (Three.js).
 import * as THREE from '../vendor/three.module.min.js';
 import { OrbitControls } from '../zoo/vendor/OrbitControls.js';
-import { GRID, ROOMS, FURNITURE, ROLES, CITY_PROPERTIES, CITY_PROPERTY_ORDER } from './data.js';
 import {
-  tileIndex, inBounds, getRoomAt, furnitureFootprint, canPlaceFurniture, previewRoomPaint, findFurnitureAt, findMainEntrance, getPropertyIncome,
+  GRID, ROOMS, FURNITURE, LANDSCAPE, ROLES, CITY_PROPERTIES, CITY_PROPERTY_ORDER, LAND_PLOTS, LAND_PLOT_ORDER,
+} from './data.js';
+import {
+  tileIndex, inBounds, getFloorGrid, getRoomAt, furnitureFootprint, canPlaceFurniture, canPlaceLandscape,
+  previewRoomPaint, previewRoomClear, findFurnitureAt, findLandscapeAt, findMainEntrance, findElevatorTile,
+  getPropertyIncome, getLandPlotIncome,
 } from './sim.js';
-import { preloadAllModels, createFurnitureMesh } from './models3d.js';
+import { preloadAllModels, createFurnitureMesh, createLandscapeMesh } from './models3d.js';
 import { createChibiCharacter } from './chibi.js';
 import {
   VungTauCity, cloneCityAsset, createPalmTree, createTropicalTree, makeSignTexture,
 } from './vungtau.js';
 import { applySkyIBL, createAnimatedWaterMaterial, animateWaterMaterial } from '../shared/realism.js';
 import { VfxManager, WeatherSystem } from '../shared/vfx.js';
+import { CeoRoamController } from './ceo_roam.js';
 
 const T = GRID.TILE;
 const HALF = (GRID.SIZE * T) / 2;
@@ -37,15 +42,43 @@ function disposeGroup(group) {
   while (group.children.length) {
     const c = group.children.pop();
     c.traverse?.((o) => {
-      if (o.isMesh && o.geometry && !o.userData.sharedGeo) {
+      if (o.isMesh && o.geometry && !o.userData.sharedGeo && !o.geometry.userData?.shared) {
         o.geometry.dispose();
       }
     });
   }
 }
 
-// Procedural warm wood/carpet/tile floor textures for each room type
-function createRoomFloorTexture(roomId, baseHex, accentHex) {
+function makeGridTileTexture({ fill = 'rgba(255,255,255,0.22)', border = 'rgba(255,255,255,0.92)', outer = 'rgba(15,23,42,0.55)', cross = false } = {}) {
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const ctx = c.getContext('2d');
+  ctx.clearRect(0, 0, 128, 128);
+  ctx.fillStyle = fill;
+  ctx.fillRect(6, 6, 116, 116);
+  // Crisp dark outer halo + bright inner frame so tiles stay razor-sharp in BOTH Day & Night!
+  ctx.strokeStyle = outer;
+  ctx.lineWidth = 8;
+  ctx.strokeRect(4, 4, 120, 120);
+  ctx.strokeStyle = border;
+  ctx.lineWidth = 4;
+  ctx.strokeRect(6, 6, 116, 116);
+  if (cross) {
+    ctx.strokeStyle = 'rgba(255,255,255,0.95)';
+    ctx.lineWidth = 7;
+    ctx.beginPath();
+    ctx.moveTo(28, 28); ctx.lineTo(100, 100);
+    ctx.moveTo(100, 28); ctx.lineTo(28, 100);
+    ctx.stroke();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+// Procedural vibrant architectural floor textures so each of the 6 room types stands out unmistakably
+function createRoomFloorTexture(roomId, baseHex, accentHex, trimHex = '#1e293b') {
   const c = document.createElement('canvas');
   c.width = 256;
   c.height = 256;
@@ -57,32 +90,70 @@ function createRoomFloorTexture(roomId, baseHex, accentHex) {
     const plankH = 32;
     for (let y = 0; y < 256; y += plankH) {
       ctx.fillStyle = y % 64 === 0 ? baseHex : accentHex;
-      ctx.globalAlpha = 0.45;
+      ctx.globalAlpha = 0.55;
       ctx.fillRect(0, y, 256, plankH - 2);
       ctx.globalAlpha = 1;
-      ctx.fillStyle = 'rgba(70, 42, 20, 0.14)';
+      ctx.fillStyle = 'rgba(20, 18, 28, 0.16)';
       ctx.fillRect(0, y + plankH - 2, 256, 2);
       const vx = ((y / plankH) * 97 + 44) % 220;
       ctx.fillRect(vx, y, 2, plankH);
     }
+    if (roomId === 'ceo') {
+      // Subtle executive gold-tinted corner trim inlay
+      ctx.strokeStyle = 'rgba(253, 224, 71, 0.24)';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(8, 8, 240, 240);
+    }
   } else if (roomId === 'dev') {
-    ctx.strokeStyle = 'rgba(255,255,255,0.08)';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(2, 2, 124, 124);
-    ctx.strokeRect(130, 130, 124, 124);
+    // Crisp Cobalt Blue modular acoustic carpet tiles
     ctx.fillStyle = accentHex;
-    ctx.globalAlpha = 0.28;
+    ctx.globalAlpha = 0.42;
     ctx.fillRect(0, 0, 128, 128);
     ctx.fillRect(128, 128, 128, 128);
     ctx.globalAlpha = 1;
-  } else {
-    ctx.strokeStyle = 'rgba(130, 110, 88, 0.15)';
+    ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(2, 2, 124, 124);
+    ctx.strokeRect(130, 130, 124, 124);
+    ctx.strokeRect(130, 2, 124, 124);
+    ctx.strokeRect(2, 130, 124, 124);
+  } else if (roomId === 'lounge') {
+    // Fresh Emerald ceramic lounge tile grid
+    ctx.fillStyle = accentHex;
+    ctx.globalAlpha = 0.35;
+    for (let y = 0; y < 256; y += 64) {
+      for (let x = 0; x < 256; x += 64) {
+        if (((x + y) / 64) % 2 === 0) ctx.fillRect(x, y, 64, 64);
+      }
+    }
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = 'rgba(255,255,255,0.28)';
     ctx.lineWidth = 2;
     for (let i = 0; i < 256; i += 64) {
       ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, 256); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(256, i); ctx.stroke();
     }
+  } else {
+    // Reception Warm Gold marble squares with refined light grout lines
+    ctx.fillStyle = accentHex;
+    ctx.globalAlpha = 0.32;
+    ctx.fillRect(0, 0, 128, 128);
+    ctx.fillRect(128, 128, 128, 128);
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = 'rgba(255,255,255,0.38)';
+    ctx.lineWidth = 3;
+    for (let i = 0; i < 256; i += 128) {
+      ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, 256); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(256, i); ctx.stroke();
+    }
   }
+
+  // Subtle architectural color frame along tile edge so rooms read cleanly
+  ctx.strokeStyle = trimHex;
+  ctx.globalAlpha = 0.16;
+  ctx.lineWidth = 4;
+  ctx.strokeRect(2, 2, 252, 252);
+  ctx.globalAlpha = 1;
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -116,22 +187,25 @@ function makeFasciaSignTexture(name, sub = 'TECH HEADQUARTERS · VŨNG TÀU', da
 }
 
 function isRectEmpty(state, x0, z0, x1, z1) {
+  const f1 = getFloorGrid(state, 1);
+  if (!f1) return true;
   for (let z = z0; z <= z1; z++) {
     for (let x = x0; x <= x1; x++) {
       if (!inBounds(x, z)) return false;
-      if (state.grid[tileIndex(x, z)]) return false;
+      if (f1[tileIndex(x, z)]) return false;
     }
   }
   return true;
 }
 
 function isCellClearOfRooms(state, gx, gz, pad = 1) {
-  if (!inBounds(gx, gz) || state.grid[tileIndex(gx, gz)]) return false;
+  const f1 = getFloorGrid(state, 1);
+  if (!inBounds(gx, gz) || (f1 && f1[tileIndex(gx, gz)])) return false;
   for (let dz = -pad; dz <= pad; dz++) {
     for (let dx = -pad; dx <= pad; dx++) {
       const nx = gx + dx;
       const nz = gz + dz;
-      if (inBounds(nx, nz) && state.grid[tileIndex(nx, nz)]) return false;
+      if (inBounds(nx, nz) && f1 && f1[tileIndex(nx, nz)]) return false;
     }
   }
   return true;
@@ -145,39 +219,59 @@ export class OfficeWorld {
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color('#dbe9ef');
-    this.scene.fog = new THREE.Fog('#dbe9ef', 118, 265);
+    this.scene.fog = new THREE.Fog('#dbe9ef', 155, 345);
 
-    // Orthographic Isometric Camera
+    // Orthographic Isometric Camera (wide near/far prevents clipping at low angles & high zoom)
     this.frustum = 20.5;
-    const aspect = container.clientWidth / Math.max(1, container.clientHeight);
+    this._viewW = Math.max(1, container.clientWidth);
+    this._viewH = Math.max(1, container.clientHeight);
+    const aspect = this._viewW / this._viewH;
     this.camera = new THREE.OrthographicCamera(
       (-this.frustum * aspect) / 2,
       (this.frustum * aspect) / 2,
       this.frustum / 2,
       -this.frustum / 2,
-      0.1,
-      380,
+      -180,
+      420,
     );
-    this.cameraAngleStep = 0; // 0..3 (4 isometric views)
+    this.cameraAngleStep = 0; // 0..3 (auto-synced with free 360° orbit)
     this.targetCenter = new THREE.Vector3(0, 0.4, 0);
+    this._projVec = new THREE.Vector3();
+    this._panFwd = new THREE.Vector3();
+    this._panRight = new THREE.Vector3();
+    this._keysDown = new Set();
+    this._shadowFrame = 0;
+    this.perfMode = (() => {
+      try { return localStorage.getItem('thirds_office_perf') || 'balanced'; } catch { return 'balanced'; }
+    })();
 
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', preserveDrawingBuffer: true });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    this.renderer.setSize(container.clientWidth, container.clientHeight);
-    this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    const wantCapture = new URLSearchParams(window.location.search).has('capture');
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: this.perfMode !== 'fast',
+      powerPreference: 'high-performance',
+      preserveDrawingBuffer: wantCapture,
+    });
+    this.renderer.setSize(this._viewW, this._viewH);
+    this.renderer.shadowMap.enabled = this.perfMode !== 'fast';
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = true;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
+    this._applyPixelRatio();
     container.appendChild(this.renderer.domElement);
 
-    // Controls
+    // Controls — Free 360° orbit, near top-down (4.5°) to low street vista (82°), wide zoom range
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
-    this.controls.dampingFactor = 0.08;
-    this.controls.minZoom = 0.28;
-    this.controls.maxZoom = 2.6;
-    this.controls.minPolarAngle = 0.42;
-    this.controls.maxPolarAngle = Math.PI / 2.52;
+    this.controls.dampingFactor = 0.085;
+    this.controls.rotateSpeed = 0.85;
+    this.controls.panSpeed = 1.05;
+    this.controls.zoomSpeed = 1.15;
+    this.controls.minZoom = 0.12;
+    this.controls.maxZoom = 4.2;
+    this.controls.minPolarAngle = 0.08;
+    this.controls.maxPolarAngle = Math.PI / 2 - 0.14;
     this.controls.screenSpacePanning = true;
     this.cutawayMode = true;
     this.userCutawayPref = true;
@@ -185,20 +279,27 @@ export class OfficeWorld {
     this.lastZoomZone = 'close'; // 'close' | 'far'
     this.lightingMode = 'day';
     this.selectedPropertyId = null;
+    this.selectedPlotId = null;
+    this.selectedLandId = null;
     this.propertyPinEls = new Map();
+    this._fireworkTimer = 0;
     this.resetCamera(false);
 
     // Lighting rig, Sky IBL, VFX/Weather & Vung Tau coastal city surround
     this.setupLights();
     applySkyIBL(this.renderer, this.scene, 'day');
-    this.vfx = new VfxManager(this.scene, 240);
-    this.weather = new WeatherSystem(this.scene, { area: 120, height: 42, dropCount: 600 });
+    this.vfx = new VfxManager(this.scene, 380);
+    this.weather = new WeatherSystem(this.scene, { area: 165, height: 50, dropCount: 650 });
     this.weatherMode = 'sunny';
     this.heatmapMode = false;
     this.vungTau = new VungTauCity(this.scene);
+    this.ceoRoam = new CeoRoamController(this.scene, this.vfx, (spec) => {
+      if (this.cb.onCollectPickup) this.cb.onCollectPickup(spec);
+    });
 
     // World groups
     this.campusGroup = new THREE.Group();
+    this.landscapeGroup = new THREE.Group();
     this.outerGridGroup = new THREE.Group();
     this.roomGroup = new THREE.Group();
     this.wallGroup = new THREE.Group();
@@ -210,6 +311,7 @@ export class OfficeWorld {
     this.heatmapGroup.visible = false;
     this.scene.add(
       this.campusGroup,
+      this.landscapeGroup,
       this.outerGridGroup,
       this.roomGroup,
       this.wallGroup,
@@ -219,14 +321,17 @@ export class OfficeWorld {
       this.overlayGroup,
       this.heatmapGroup,
     );
+    this.landMeshes = new Map();
+    this.landSpinParts = [];
+    this.landSwayCrowns = [];
 
     // Reusable floor & architectural facade materials
     this.floorMats = {};
     for (const r of Object.values(ROOMS)) {
       this.floorMats[r.id] = new THREE.MeshStandardMaterial({
-        map: createRoomFloorTexture(r.id, r.floorColor, r.floorAccent),
-        roughness: 0.82,
-        metalness: 0.03,
+        map: createRoomFloorTexture(r.id, r.floorColor, r.floorAccent, r.trimColor),
+        roughness: 0.78,
+        metalness: 0.04,
       });
     }
     this.plinthGraniteMat = new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.78 });
@@ -237,11 +342,11 @@ export class OfficeWorld {
     this.wallCreamMat = new THREE.MeshStandardMaterial({ color: '#f6f2ea', roughness: 0.85 });
     this.wallWoodMat = new THREE.MeshStandardMaterial({ color: '#b48252', roughness: 0.64 });
     this.wallWalnutMat = new THREE.MeshStandardMaterial({ color: '#7a5233', roughness: 0.62 });
-    this.extGlassMat = new THREE.MeshPhysicalMaterial({
-      color: '#a8d5ee', transparent: true, opacity: 0.38, roughness: 0.08, metalness: 0.12, depthWrite: false,
+    this.extGlassMat = new THREE.MeshStandardMaterial({
+      color: '#a8d5ee', transparent: true, opacity: 0.36, roughness: 0.08, metalness: 0.16, depthWrite: false,
     });
-    this.wallGlassMat = new THREE.MeshPhysicalMaterial({
-      color: '#c8e4f4', transparent: true, opacity: 0.28, roughness: 0.12, metalness: 0.05, depthWrite: false,
+    this.wallGlassMat = new THREE.MeshStandardMaterial({
+      color: '#c8e4f4', transparent: true, opacity: 0.26, roughness: 0.12, metalness: 0.08, depthWrite: false,
     });
     this.roofDeckMat = new THREE.MeshStandardMaterial({ color: '#e2e6ea', roughness: 0.88 });
     this.solarMat = new THREE.MeshStandardMaterial({ color: '#1e3a5f', roughness: 0.28, metalness: 0.45 });
@@ -259,8 +364,13 @@ export class OfficeWorld {
     this.dragStartCell = null;
     this.isDraggingTool = false;
     this.pointerDownPos = null;
+    this.rightDownPos = null;
 
-    this.tool = { mode: 'select', roomType: 'dev', furnType: 'dev_station', rot: 0 };
+    this.tool = { mode: 'select', roomType: 'dev', roomBrush: 'free', furnType: 'dev_station', furnId: null, rot: 0 };
+    this.cursorTipEl = document.createElement('div');
+    this.cursorTipEl.className = 'build-cursor-tip';
+    this.cursorTipEl.hidden = true;
+    this.popupLayer.appendChild(this.cursorTipEl);
     this.selectedStaffId = null;
     this.selectedFurnId = null;
 
@@ -275,13 +385,31 @@ export class OfficeWorld {
     this.ghostMesh = null;
     this.ghostType = null;
 
-    // Selection & hover highlights
+    // High-contrast selection & hover tile textures (vivid & unmistakable in Day, Sunset & Night!)
+    this.gridTexNear = makeGridTileTexture({
+      fill: 'rgba(255,255,255,0.24)', border: 'rgba(255,255,255,0.95)', outer: 'rgba(15,23,42,0.58)',
+    });
+    this.gridTexFar = makeGridTileTexture({
+      fill: 'rgba(255,255,255,0.12)', border: 'rgba(226,232,240,0.72)', outer: 'rgba(15,23,42,0.36)',
+    });
+    this.gridTexFloor = makeGridTileTexture({
+      fill: 'rgba(255,255,255,0.03)', border: 'rgba(255,255,255,0.62)', outer: 'rgba(15,23,42,0.32)',
+    });
+    this.tileHoverTex = makeGridTileTexture({
+      fill: 'rgba(255,255,255,0.78)', border: 'rgba(255,255,255,1)', outer: 'rgba(15,23,42,0.72)',
+    });
+    this.tileEraseTex = makeGridTileTexture({
+      fill: 'rgba(255,255,255,0.82)', border: 'rgba(255,255,255,1)', outer: 'rgba(127,29,29,0.9)', cross: true,
+    });
+
     this.hoverTileMesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(T * 0.96, T * 0.96),
-      new THREE.MeshBasicMaterial({ color: '#3b82f6', transparent: true, opacity: 0.28, depthWrite: false }),
+      new THREE.PlaneGeometry(T * 0.98, T * 0.98),
+      new THREE.MeshBasicMaterial({
+        color: '#2563eb', map: this.tileHoverTex, transparent: true, opacity: 0.85, depthWrite: false,
+      }),
     );
     this.hoverTileMesh.rotation.x = -Math.PI / 2;
-    this.hoverTileMesh.position.y = 0.04;
+    this.hoverTileMesh.position.y = 0.09;
     this.hoverTileMesh.visible = false;
     this.overlayGroup.add(this.hoverTileMesh);
 
@@ -305,16 +433,52 @@ export class OfficeWorld {
     this.vungTau.build();
   }
 
+  _applyPixelRatio() {
+    const dpr = window.devicePixelRatio || 1;
+    const cap = this.perfMode === 'fast' ? 1.0 : (this.perfMode === 'high' ? 1.5 : 1.25);
+    this.renderer.setPixelRatio(Math.min(dpr, cap));
+  }
+
+  requestShadowUpdate() {
+    if (this.renderer?.shadowMap?.enabled) {
+      this.renderer.shadowMap.needsUpdate = true;
+    }
+  }
+
+  setPerfMode(mode) {
+    if (!['fast', 'balanced', 'high'].includes(mode)) return this.perfMode;
+    this.perfMode = mode;
+    try { localStorage.setItem('thirds_office_perf', mode); } catch { /* ignore */ }
+    this._applyPixelRatio();
+    const shadowsOn = mode !== 'fast';
+    this.renderer.shadowMap.enabled = shadowsOn;
+    if (this.sun) {
+      this.sun.castShadow = shadowsOn;
+      const sz = mode === 'high' ? 1536 : 1024;
+      if (this.sun.shadow.mapSize.x !== sz) {
+        this.sun.shadow.mapSize.set(sz, sz);
+        if (this.sun.shadow.map) {
+          this.sun.shadow.map.dispose();
+          this.sun.shadow.map = null;
+        }
+      }
+    }
+    this.renderer.setSize(this._viewW, this._viewH);
+    this.requestShadowUpdate();
+    return this.perfMode;
+  }
+
   setupLights() {
     this.hemi = new THREE.HemisphereLight('#fffbf3', '#b89b7e', 1.15);
     this.scene.add(this.hemi);
 
     this.sun = new THREE.DirectionalLight('#fff5e4', 2.05);
     this.sun.position.set(32, 48, 28);
-    this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(2048, 2048);
+    this.sun.castShadow = this.perfMode !== 'fast';
+    const smSize = this.perfMode === 'high' ? 1536 : 1024;
+    this.sun.shadow.mapSize.set(smSize, smSize);
     this.sun.shadow.camera.near = 4;
-    this.sun.shadow.camera.far = 185;
+    this.sun.shadow.camera.far = 195;
     const d = 62;
     this.sun.shadow.camera.left = -d;
     this.sun.shadow.camera.right = d;
@@ -328,10 +492,11 @@ export class OfficeWorld {
     this.fill.position.set(-22, 18, -16);
     this.scene.add(this.fill);
 
+    // 2 wide-radius warm interior lights (cuts per-fragment shader light loops by 60% vs 5 lights)
     this.nightLights = [];
-    const pts = [[0, 2.05, 0], [-6.5, 2.05, 2.5], [5.5, 2.05, -3.5], [6.5, 2.05, 4.0], [-4.5, 2.05, -5.0]];
+    const pts = [[-3.5, 2.3, 1.5], [4.2, 2.3, -1.8]];
     for (const [x, y, z] of pts) {
-      const pl = new THREE.PointLight('#ffcb85', 0, 14, 1.5);
+      const pl = new THREE.PointLight('#ffcb85', 0, 24, 1.35);
       pl.position.set(x, y, z);
       this.scene.add(pl);
       this.nightLights.push(pl);
@@ -405,6 +570,7 @@ export class OfficeWorld {
         : this.lightingMode;
     applySkyIBL(this.renderer, this.scene, iblMode);
     this.syncCampusGlow();
+    this.requestShadowUpdate();
   }
 
   setWeatherMode(mode) {
@@ -428,17 +594,22 @@ export class OfficeWorld {
   rebuildInteriorHeatmap(state) {
     disposeGroup(this.heatmapGroup);
     if (!state) return;
+    const activeF = this.getActiveFloor(state);
+    const activeY = this.getActiveBaseY(state);
+    const grid = getFloorGrid(state, activeF);
+    if (!grid) return;
     const roomScores = {};
     for (const f of state.furniture) {
+      if ((f.floor || 1) !== activeF) continue;
       const def = FURNITURE[f.type];
-      const rm = getRoomAt(state, f.x, f.z);
+      const rm = getRoomAt(state, f.x, f.z, activeF);
       if (!rm || !def) continue;
       roomScores[rm] = (roomScores[rm] || 0) + (def.comfort || 0) + (def.prestige || 0) * 0.4 + (def.roomBoost ? 24 : 0);
     }
     const geo = new THREE.PlaneGeometry(T * 0.94, T * 0.94);
     for (let z = 0; z < GRID.SIZE; z++) {
       for (let x = 0; x < GRID.SIZE; x++) {
-        const rm = state.grid[tileIndex(x, z)];
+        const rm = grid[tileIndex(x, z)];
         if (!rm) continue;
         const sc = roomScores[rm] || 0;
         const col = sc >= 45 ? '#22c55e' : sc >= 20 ? '#eab308' : '#ef4444';
@@ -446,9 +617,48 @@ export class OfficeWorld {
         const tile = new THREE.Mesh(geo, mat);
         const wp = gridToWorld(x, z);
         tile.rotation.x = -Math.PI / 2;
-        tile.position.set(wp.x, 0.048, wp.z);
+        tile.position.set(wp.x, activeY + 0.048, wp.z);
         this.heatmapGroup.add(tile);
       }
+    }
+  }
+
+  getActiveFloor(state = this.lastState) {
+    const maxF = Math.max(1, state?.hqFloors || 1);
+    return Math.max(1, Math.min(maxF, Math.floor(state?.activeFloor || 1)));
+  }
+
+  getActiveBaseY(state = this.lastState) {
+    return (this.getActiveFloor(state) - 1) * EXT_WALL_H;
+  }
+
+  focusFloor(floor, { enterCutaway = true } = {}) {
+    const f = Math.max(1, Math.floor(floor || 1));
+    const baseY = (f - 1) * EXT_WALL_H;
+    if (this.groundPlane) this.groundPlane.constant = -baseY;
+    const prevY = this.controls.target.y;
+    const nextY = baseY + 0.45;
+    const dy = nextY - prevY;
+    this.controls.target.y = nextY;
+    this.camera.position.y += dy;
+
+    if (enterCutaway) {
+      this.cutawayMode = true;
+      this.userCutawayPref = true;
+      this.isCityOverview = false;
+      this.manualCutawayOverride = false;
+      this.lastZoomZone = 'close';
+      this.syncCutawayButton();
+      const cityBtn = document.getElementById('cam-city');
+      if (cityBtn) cityBtn.setAttribute('aria-pressed', 'false');
+      if (this.camera.zoom < 0.56) {
+        this.controls.target.set(-0.5, nextY, 0.8);
+        this.applyIsoAngle(this.cameraAngleStep, 0.74);
+      }
+    }
+    this.controls.update();
+    if (this.lastState) {
+      this.rebuildWorld(this.lastState);
     }
   }
 
@@ -458,6 +668,8 @@ export class OfficeWorld {
   }
 
   resetCamera(animate = true) {
+    const baseY = this.getActiveBaseY();
+    if (this.groundPlane) this.groundPlane.constant = -baseY;
     this.cameraAngleStep = 0;
     this.isCityOverview = false;
     this.manualCutawayOverride = false;
@@ -466,7 +678,7 @@ export class OfficeWorld {
     this.syncCutawayButton();
     const cityBtn = document.getElementById('cam-city');
     if (cityBtn) cityBtn.setAttribute('aria-pressed', 'false');
-    this.controls.target.set(-0.5, 0.35, 0.8);
+    this.controls.target.set(-0.5, baseY + 0.35, 0.8);
     this.applyIsoAngle(0, 0.78);
     if (this.lastState) this.rebuildFloorsAndWalls(this.lastState);
     this.syncCampusGlow();
@@ -483,8 +695,8 @@ export class OfficeWorld {
     this.syncCutawayButton();
     const cityBtn = document.getElementById('cam-city');
     if (cityBtn) cityBtn.setAttribute('aria-pressed', 'true');
-    this.controls.target.set(-4.0, 1.2, 2.0);
-    this.applyIsoAngle(0, 0.28);
+    this.controls.target.set(-5.0, 2.0, 3.0);
+    this.applyIsoAngle(0, 0.21);
     if (this.lastState) this.rebuildFloorsAndWalls(this.lastState);
     this.syncCampusGlow();
   }
@@ -506,10 +718,29 @@ export class OfficeWorld {
     this.syncCampusGlow();
   }
 
+  focusLandPlot(plotId) {
+    const lp = LAND_PLOTS[plotId];
+    if (!lp) return;
+    this.cameraAngleStep = 0;
+    this.isCityOverview = true;
+    this.manualCutawayOverride = false;
+    this.lastZoomZone = 'far';
+    this.cutawayMode = false;
+    this.syncCutawayButton();
+    const cityBtn = document.getElementById('cam-city');
+    if (cityBtn) cityBtn.setAttribute('aria-pressed', 'true');
+    this.controls.target.set(lp.x, 2.2, lp.z);
+    this.applyIsoAngle(0, lp.focusDist || 0.34);
+    if (this.lastState) this.rebuildFloorsAndWalls(this.lastState);
+    this.syncCampusGlow();
+  }
+
   updateAutoRoofByZoom() {
     if (!this.lastState) return;
+    // Never auto-close the roof while actively placing rooms/furniture on the 32x32 mega-campus!
+    if (this.tool.mode !== 'select') return;
     const z = this.camera.zoom;
-    const zone = z < 0.54 ? 'far' : (z >= 0.58 ? 'close' : this.lastZoomZone);
+    const zone = z < 0.36 ? 'far' : (z >= 0.40 ? 'close' : this.lastZoomZone);
     if (zone === this.lastZoomZone) return;
     this.lastZoomZone = zone;
     this.manualCutawayOverride = false;
@@ -524,6 +755,7 @@ export class OfficeWorld {
       this.syncCutawayButton();
       this.rebuildFloorsAndWalls(this.lastState);
       this.syncCampusGlow();
+      this.requestShadowUpdate();
     }
   }
 
@@ -534,9 +766,38 @@ export class OfficeWorld {
   }
 
   rotateCameraStep(delta = 1) {
-    this.cameraAngleStep = (this.cameraAngleStep + delta + 4) % 4;
-    this.applyIsoAngle(this.cameraAngleStep, this.camera.zoom);
-    if (this.lastState && this.cutawayMode) this.rebuildFloorsAndWalls(this.lastState);
+    // Rotate smoothly 90° around current target while preserving the user's chosen tilt height!
+    const offset = this.camera.position.clone().sub(this.controls.target);
+    const angle = delta * (Math.PI / 2);
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    const nx = offset.x * cos + offset.z * sin;
+    const nz = -offset.x * sin + offset.z * cos;
+    offset.x = nx;
+    offset.z = nz;
+    this.camera.position.copy(this.controls.target).add(offset);
+    this.controls.update();
+    this.syncCutawayAngleFromCamera();
+  }
+
+  syncCutawayAngleFromCamera() {
+    const dx = this.camera.position.x - this.controls.target.x;
+    const dz = this.camera.position.z - this.controls.target.z;
+    // Map live azimuth quadrant to back-wall step:
+    // 0: (+X,+Z) -> N,W | 1: (+X,-Z) -> S,W | 2: (-X,-Z) -> S,E | 3: (-X,+Z) -> N,E
+    let step = 0;
+    if (dx >= 0 && dz >= 0) step = 0;
+    else if (dx >= 0 && dz < 0) step = 1;
+    else if (dx < 0 && dz < 0) step = 2;
+    else step = 3;
+
+    if (step !== this.cameraAngleStep) {
+      this.cameraAngleStep = step;
+      if (this.lastState && this.cutawayMode) {
+        this.rebuildFloorsAndWalls(this.lastState);
+        this.requestShadowUpdate();
+      }
+    }
   }
 
   getBackEdges() {
@@ -550,95 +811,192 @@ export class OfficeWorld {
   }
 
   applyIsoAngle(step, zoom = 0.78) {
-    const rad = Math.PI / 4 + step * (Math.PI / 2);
+    this.cameraAngleStep = ((step % 4) + 4) % 4;
+    const rad = Math.PI / 4 + this.cameraAngleStep * (Math.PI / 2);
     const dist = 62;
     const tx = this.controls.target.x;
+    const ty = this.controls.target.y;
     const tz = this.controls.target.z;
-    this.camera.position.set(tx + Math.sin(rad) * dist, 49.0, tz + Math.cos(rad) * dist);
+    this.camera.position.set(tx + Math.sin(rad) * dist, ty + 48.6, tz + Math.cos(rad) * dist);
     this.camera.zoom = zoom;
     this.camera.updateProjectionMatrix();
     this.controls.update();
   }
 
   setTool(tool) {
+    // Restore any hidden furniture or landscape mesh from a previous move session
+    if (this.tool.mode === 'move_furniture' && this.tool.furnId) {
+      const prevMesh = this.furnMeshes.get(this.tool.furnId);
+      if (prevMesh) prevMesh.visible = true;
+    }
+    if (this.tool.mode === 'move_landscape' && this.tool.landId) {
+      const prevLand = this.landMeshes.get(this.tool.landId);
+      if (prevLand) prevLand.visible = true;
+    }
     this.tool = { ...this.tool, ...tool };
+    if (this.tool.mode !== 'move_furniture') this.tool.furnId = null;
+    if (this.tool.mode !== 'move_landscape') this.tool.landId = null;
+    if (this.tool.mode === 'move_furniture' && this.tool.furnId) {
+      const curMesh = this.furnMeshes.get(this.tool.furnId);
+      if (curMesh) curMesh.visible = false;
+    }
+    if (this.tool.mode === 'move_landscape' && this.tool.landId) {
+      const curLand = this.landMeshes.get(this.tool.landId);
+      if (curLand) curLand.visible = false;
+    }
     this.isDraggingTool = false;
     this.dragStartCell = null;
     this.clearDragPreview();
     this.syncGhost();
+    if (['furniture', 'move_furniture', 'landscape', 'move_landscape'].includes(this.tool.mode) && this.hoverCell) {
+      this.updateGhostAt(this.hoverCell);
+    } else if (this.tool.mode === 'room' && this.tool.roomBrush !== 'free' && this.hoverCell) {
+      const rect = this.getStampRect(this.hoverCell);
+      this.updateRoomDragPreview(rect.x0, rect.z0, rect.x1, rect.z1);
+    }
     this.updateOuterGridVisibility();
+  }
+
+  getStampRect(cell) {
+    const brush = this.tool.roomBrush || 'free';
+    const baseW = brush === '4x3' ? 4 : 3;
+    const baseD = 3;
+    const flipped = (this.tool.rot % 2) === 1;
+    const w = flipped ? baseD : baseW;
+    const d = flipped ? baseW : baseD;
+    const x0 = Math.max(0, Math.min(GRID.SIZE - w, cell.x - Math.floor(w / 2)));
+    const z0 = Math.max(0, Math.min(GRID.SIZE - d, cell.z - Math.floor(d / 2)));
+    return { x0, z0, x1: x0 + w - 1, z1: z0 + d - 1, w, d };
   }
 
   rotateTool() {
     this.tool.rot = (this.tool.rot + 1) % 4;
-    this.syncGhost();
+    if (this.tool.mode === 'room' && this.tool.roomBrush !== 'free' && this.hoverCell) {
+      const rect = this.getStampRect(this.hoverCell);
+      this.updateRoomDragPreview(rect.x0, rect.z0, rect.x1, rect.z1);
+      return this.tool.rot;
+    }
+    if (this.ghostMesh && this.hoverCell) {
+      this.updateGhostAt(this.hoverCell);
+    } else if (this.ghostMesh) {
+      this.ghostMesh.rotation.y = (this.tool.rot * Math.PI) / 2;
+    }
     return this.tool.rot;
   }
 
-  setSelection({ staffId = null, furnId = null, propertyId = null } = {}) {
+  setSelection({ staffId = null, furnId = null, landId = null, propertyId = null, plotId = null } = {}) {
     this.selectedStaffId = staffId;
     this.selectedFurnId = furnId;
+    this.selectedLandId = landId;
     this.selectedPropertyId = propertyId;
-    if (!staffId && !furnId && !propertyId) this.selectRing.visible = false;
+    this.selectedPlotId = plotId;
+    if (!staffId && !furnId && !landId && !propertyId && !plotId) this.selectRing.visible = false;
   }
 
-  // --- Rebuild World Architecture, Dynamic Corporate Campus & Rooftop ---
+  // --- Rebuild World Architecture, Dynamic Corporate Campus, Outdoor Landscape & Rooftop ---
 
   rebuildWorld(state) {
     this.lastState = state;
+    const baseY = this.getActiveBaseY(state);
+    if (this.groundPlane) this.groundPlane.constant = -baseY;
+    if (this.nightLights) {
+      for (const pl of this.nightLights) pl.position.y = baseY + 2.3;
+    }
     this.campusGlowMats = [];
     this.campusPalms = [];
     this.rebuildOuterGrid(state);
     this.rebuildFloorsAndWalls(state);
     this.rebuildCampusGrounds(state);
+    this.rebuildLandscape(state);
     this.rebuildFurniture(state);
     if (this.vungTau && (state.dirtyCity || state.dirtyWorld)) {
       this.vungTau.syncOwnedProperties(state);
       state.dirtyCity = false;
     }
     this.syncCampusGlow();
+    this.requestShadowUpdate();
     state.dirtyWorld = false;
+  }
+
+  rebuildLandscape(state) {
+    disposeGroup(this.landscapeGroup);
+    this.landMeshes.clear();
+    this.landSpinParts = [];
+    this.landSwayCrowns = [];
+
+    for (const item of (state.landscape || [])) {
+      const def = LANDSCAPE[item.type];
+      if (!def) continue;
+      const mesh = createLandscapeMesh(item.type);
+      const r = ((item.rot % 4) + 4) % 4;
+      const lw = r % 2 === 0 ? def.w : def.d;
+      const ld = r % 2 === 0 ? def.d : def.w;
+      const cx = item.x + (lw - 1) * 0.5;
+      const cz = item.z + (ld - 1) * 0.5;
+      const wpos = gridToWorld(cx, cz);
+      mesh.position.set(wpos.x, CAMPUS_Y + 0.025, wpos.z);
+      mesh.rotation.y = (r * Math.PI) / 2;
+      mesh.userData.landId = item.id;
+      this.landscapeGroup.add(mesh);
+      this.landMeshes.set(item.id, mesh);
+      if (mesh.userData.spinPart) this.landSpinParts.push(mesh.userData.spinPart);
+      if (mesh.userData.swayCrown) this.landSwayCrowns.push({ crown: mesh.userData.swayCrown, phase: item.x * 0.6 + item.z * 0.4 });
+    }
   }
 
   rebuildOuterGrid(state) {
     disposeGroup(this.outerGridGroup);
+    const activeF = this.getActiveFloor(state);
+    const activeY = this.getActiveBaseY(state);
+    const grid = getFloorGrid(state, activeF) || state.grid;
+    const f1Grid = getFloorGrid(state, 1) || state.grid;
 
-    // Clean translucent architectural plot grid — shown ONLY during Room Build / Demolish mode!
-    const tileGeo = new THREE.PlaneGeometry(T * 0.9, T * 0.9);
+    // High-contrast architectural plot grid on BOTH empty buildable plots AND existing room floors of activeFloor!
+    const tileGeo = new THREE.PlaneGeometry(T * 0.97, T * 0.97);
     const nearMat = new THREE.MeshBasicMaterial({
-      color: '#ffffff', transparent: true, opacity: 0.42, depthWrite: false,
+      map: this.gridTexNear, transparent: true, opacity: activeF > 1 ? 0.85 : 0.92, depthWrite: false,
     });
     const farMat = new THREE.MeshBasicMaterial({
-      color: '#e2e8f0', transparent: true, opacity: 0.22, depthWrite: false,
+      map: this.gridTexFar, transparent: true, opacity: activeF > 1 ? 0.36 : 0.72, depthWrite: false,
+    });
+    const floorMat = new THREE.MeshBasicMaterial({
+      map: this.gridTexFloor, transparent: true, opacity: 0.78, depthWrite: false,
     });
 
     const nearPositions = [];
     const farPositions = [];
+    const floorPositions = [];
     for (let z = 0; z < GRID.SIZE; z++) {
       for (let x = 0; x < GRID.SIZE; x++) {
-        if (state.grid[tileIndex(x, z)]) continue;
+        const pos = gridToWorld(x, z);
+        if (grid[tileIndex(x, z)]) {
+          floorPositions.push(pos);
+          continue;
+        }
         let minDist = 99;
-        for (let dz = -2; dz <= 2; dz++) {
-          for (let dx = -2; dx <= 2; dx++) {
+        const rad = activeF > 1 ? 3 : 2;
+        for (let dz = -rad; dz <= rad; dz++) {
+          for (let dx = -rad; dx <= rad; dx++) {
             const nx = x + dx;
             const nz = z + dz;
-            if (inBounds(nx, nz) && state.grid[tileIndex(nx, nz)]) {
+            if (inBounds(nx, nz) && (grid[tileIndex(nx, nz)] || (activeF > 1 && f1Grid[tileIndex(nx, nz)]))) {
               minDist = Math.min(minDist, Math.abs(dx) + Math.abs(dz));
             }
           }
         }
-        const pos = gridToWorld(x, z);
         if (minDist <= 2) nearPositions.push(pos);
-        else farPositions.push(pos);
+        else if (activeF === 1 || minDist <= 5) farPositions.push(pos);
       }
     }
 
     const dummy = new THREE.Object3D();
     dummy.rotation.x = -Math.PI / 2;
+    const emptyNearY = activeF === 1 ? CAMPUS_Y + 0.055 : activeY + 0.018;
+    const emptyFarY = activeF === 1 ? CAMPUS_Y + 0.05 : activeY + 0.014;
     if (nearPositions.length) {
       const instNear = new THREE.InstancedMesh(tileGeo, nearMat, nearPositions.length);
       nearPositions.forEach((p, i) => {
-        dummy.position.set(p.x, CAMPUS_Y + 0.04, p.z);
+        dummy.position.set(p.x, emptyNearY, p.z);
         dummy.updateMatrix();
         instNear.setMatrixAt(i, dummy.matrix);
       });
@@ -647,18 +1005,27 @@ export class OfficeWorld {
     if (farPositions.length) {
       const instFar = new THREE.InstancedMesh(tileGeo, farMat, farPositions.length);
       farPositions.forEach((p, i) => {
-        dummy.position.set(p.x, CAMPUS_Y + 0.035, p.z);
+        dummy.position.set(p.x, emptyFarY, p.z);
         dummy.updateMatrix();
         instFar.setMatrixAt(i, dummy.matrix);
       });
       this.outerGridGroup.add(instFar);
     }
+    if (floorPositions.length) {
+      const instFloor = new THREE.InstancedMesh(tileGeo, floorMat, floorPositions.length);
+      floorPositions.forEach((p, i) => {
+        dummy.position.set(p.x, activeY + 0.022, p.z);
+        dummy.updateMatrix();
+        instFloor.setMatrixAt(i, dummy.matrix);
+      });
+      this.outerGridGroup.add(instFloor);
+    }
     this.updateOuterGridVisibility();
   }
 
   updateOuterGridVisibility() {
-    // Hide raw build grid during normal play so the landscaped corporate campus shines!
-    this.outerGridGroup.visible = this.tool.mode === 'room' || this.tool.mode === 'demolish';
+    // Show crisp grid lines during room build, erase, demolish, furniture, and outdoor landscape placement!
+    this.outerGridGroup.visible = ['room', 'erase_room', 'demolish', 'furniture', 'move_furniture', 'landscape', 'move_landscape'].includes(this.tool.mode);
   }
 
   rebuildFloorsAndWalls(state) {
@@ -667,34 +1034,85 @@ export class OfficeWorld {
     disposeGroup(this.roofGroup);
 
     const entrance = findMainEntrance(state);
+    const activeF = this.getActiveFloor(state);
+    const activeY = this.getActiveBaseY(state);
+    const hqFloors = Math.max(1, Math.min(5, state.hqFloors || 1));
 
-    // 1. Two-tier Architectural Foundation Plinth + Interior Room Flooring
-    const byRoom = {};
-    const allBuilt = [];
-    for (let z = 0; z < GRID.SIZE; z++) {
-      for (let x = 0; x < GRID.SIZE; x++) {
-        const rm = state.grid[tileIndex(x, z)];
-        if (!rm) continue;
-        if (!byRoom[rm]) byRoom[rm] = [];
-        byRoom[rm].push({ x, z });
-        allBuilt.push({ x, z, rm });
+    const collectCells = (floorNum) => {
+      const g = getFloorGrid(state, floorNum);
+      const list = [];
+      if (!g) return list;
+      for (let z = 0; z < GRID.SIZE; z++) {
+        for (let x = 0; x < GRID.SIZE; x++) {
+          const rm = g[tileIndex(x, z)];
+          if (rm) list.push({ x, z, rm });
+        }
       }
-    }
+      return list;
+    };
 
     const dummy = new THREE.Object3D();
-    if (allBuilt.length) {
-      // Dark granite structural foundation base grounded solidly into campus lawn (-0.23 .. -0.07)
+    const f1Built = collectCells(1);
+
+    // 1. Dark granite structural foundation base always grounded solidly under Floor 1 (-0.23 .. -0.07)
+    if (f1Built.length) {
       const plinthGeo = new THREE.BoxGeometry(T + 0.04, 0.16, T + 0.04);
-      const plinthInst = new THREE.InstancedMesh(plinthGeo, this.plinthGraniteMat, allBuilt.length);
+      const plinthInst = new THREE.InstancedMesh(plinthGeo, this.plinthGraniteMat, f1Built.length);
       plinthInst.receiveShadow = true;
-      plinthInst.castShadow = true;
-      allBuilt.forEach((c, i) => {
+      plinthInst.castShadow = false;
+      f1Built.forEach((c, i) => {
         const w = gridToWorld(c.x, c.z);
         dummy.position.set(w.x, -0.15, w.z);
         dummy.updateMatrix();
         plinthInst.setMatrixAt(i, dummy.matrix);
       });
       this.roomGroup.add(plinthInst);
+    }
+
+    // 2. Always render Ground-Floor Entrance Portico at street level (y = 0)
+    this.buildEntrancePortico(entrance, state);
+
+    // 3. In Closed-Roof / City Overview mode, stack ALL real stories 1..hqFloors from their actual grids!
+    if (!this.cutawayMode) {
+      this._buildFloor1FacadeAndSlabs(state, f1Built, entrance, false);
+      if (f1Built.length) {
+        this.buildArchitecturalRoof(state, f1Built, entrance, collectCells);
+      }
+      return;
+    }
+
+    // 4. In Cutaway Mode on Upper Floors (activeF >= 2): render solid architectural lower stories underneath!
+    if (activeF > 1) {
+      this._buildLowerSolidStories(state, activeF, entrance, collectCells);
+    }
+
+    // 5. Render the ACTIVE FLOOR (activeF at elevation activeY) in full interactive Cutaway mode!
+    const activeGrid = getFloorGrid(state, activeF) || state.grid;
+    const byRoom = {};
+    const activeBuilt = [];
+    for (let z = 0; z < GRID.SIZE; z++) {
+      for (let x = 0; x < GRID.SIZE; x++) {
+        const rm = activeGrid[tileIndex(x, z)];
+        if (!rm) continue;
+        if (!byRoom[rm]) byRoom[rm] = [];
+        byRoom[rm].push({ x, z });
+        activeBuilt.push({ x, z, rm });
+      }
+    }
+
+    // Underside structural slab beam when editing Floor 2..5 so cantilevered floors look solid!
+    if (activeF > 1 && activeBuilt.length) {
+      const beamGeo = new THREE.BoxGeometry(T + 0.04, 0.14, T + 0.04);
+      const beamInst = new THREE.InstancedMesh(beamGeo, this.extStuccoMat, activeBuilt.length);
+      beamInst.receiveShadow = true;
+      beamInst.castShadow = false;
+      activeBuilt.forEach((c, i) => {
+        const w = gridToWorld(c.x, c.z);
+        dummy.position.set(w.x, activeY - 0.12, w.z);
+        dummy.updateMatrix();
+        beamInst.setMatrixAt(i, dummy.matrix);
+      });
+      this.roomGroup.add(beamInst);
     }
 
     const slabGeo = new THREE.BoxGeometry(T, 0.08, T);
@@ -706,21 +1124,19 @@ export class OfficeWorld {
       ];
       const inst = new THREE.InstancedMesh(slabGeo, matList, cells.length);
       inst.receiveShadow = true;
-      inst.castShadow = true;
+      inst.castShadow = false;
       cells.forEach((c, i) => {
         const w = gridToWorld(c.x, c.z);
-        dummy.position.set(w.x, -0.04, w.z);
+        dummy.position.set(w.x, activeY - 0.04, w.z);
         dummy.updateMatrix();
         inst.setMatrixAt(i, dummy.matrix);
       });
       this.roomGroup.add(inst);
     }
 
-    // 2. Exterior Building Facade Walls vs Interior Room Partitions
     const internalRuns = new Map();
     const outerSegments = [];
     const cornerHeightMap = new Map();
-
     const recordCorner = (vx, vz, h) => {
       const k = `${vx},${vz}`;
       cornerHeightMap.set(k, Math.max(cornerHeightMap.get(k) || 0, h));
@@ -728,9 +1144,8 @@ export class OfficeWorld {
 
     for (let z = 0; z < GRID.SIZE; z++) {
       for (let x = 0; x < GRID.SIZE; x++) {
-        const rm = state.grid[tileIndex(x, z)];
+        const rm = activeGrid[tileIndex(x, z)];
         if (!rm) continue;
-
         const dirs = [
           { dx: 0, dz: -1, edge: 'N' },
           { dx: 0, dz: 1, edge: 'S' },
@@ -740,9 +1155,8 @@ export class OfficeWorld {
         for (const d of dirs) {
           const nx = x + d.dx;
           const nz = z + d.dz;
-          const nrm = inBounds(nx, nz) ? state.grid[tileIndex(nx, nz)] : null;
+          const nrm = inBounds(nx, nz) ? activeGrid[tileIndex(nx, nz)] : null;
           if (nrm === rm) continue;
-
           if (!nrm) {
             outerSegments.push({ x, z, edge: d.edge, rm });
           } else if (d.edge === 'E' || d.edge === 'S') {
@@ -756,11 +1170,12 @@ export class OfficeWorld {
 
     const backEdges = this.getBackEdges();
     for (const seg of outerSegments) {
-      const isMainDoor = seg.edge === 'S'
+      const isMainDoor = activeF === 1
+        && seg.edge === 'S'
         && seg.z === entrance.z
         && seg.x >= entrance.x
         && seg.x < entrance.x + entrance.span;
-      const isTall = backEdges.includes(seg.edge) || !this.cutawayMode;
+      const isTall = backEdges.includes(seg.edge);
 
       let style = 'ext_cutaway';
       let colH = CUT_WALL_H + 0.04;
@@ -772,23 +1187,21 @@ export class OfficeWorld {
         style = isSolid ? 'ext_solid' : 'ext_curtain';
         colH = EXT_WALL_H;
       }
-      this.addWallSegment(seg.x, seg.z, seg.edge, style, this.cutawayMode);
+      this.addWallSegment(seg.x, seg.z, seg.edge, style, true, activeY);
 
-      // Register outer corner columns for crisp architectural wall joins
       if (seg.edge === 'N') { recordCorner(seg.x, seg.z, colH); recordCorner(seg.x + 1, seg.z, colH); }
       if (seg.edge === 'S') { recordCorner(seg.x, seg.z + 1, colH); recordCorner(seg.x + 1, seg.z + 1, colH); }
       if (seg.edge === 'W') { recordCorner(seg.x, seg.z, colH); recordCorner(seg.x, seg.z + 1, colH); }
       if (seg.edge === 'E') { recordCorner(seg.x + 1, seg.z, colH); recordCorner(seg.x + 1, seg.z + 1, colH); }
     }
 
-    // Add architectural corner piers on true outer corners (where horizontal & vertical exterior walls meet)
     for (const [k, h] of cornerHeightMap.entries()) {
       const [vx, vz] = k.split(',').map(Number);
       let occCount = 0;
       for (const [dx, dz] of [[-1, -1], [0, -1], [-1, 0], [0, 0]]) {
         const gx = vx + dx;
         const gz = vz + dz;
-        if (inBounds(gx, gz) && state.grid[tileIndex(gx, gz)]) occCount++;
+        if (inBounds(gx, gz) && activeGrid[tileIndex(gx, gz)]) occCount++;
       }
       if (occCount === 1 || occCount === 3) {
         const wx = vx * T - HALF;
@@ -797,45 +1210,193 @@ export class OfficeWorld {
           new THREE.BoxGeometry(0.28, h, 0.28),
           h > 1 ? this.extStuccoMat : this.extDarkFrameMat,
         );
-        pier.position.set(wx, h / 2 - 0.04, wz);
+        pier.position.set(wx, activeY + h / 2 - 0.04, wz);
         pier.castShadow = true;
         pier.receiveShadow = true;
         this.wallGroup.add(pier);
         if (h <= 1) {
           const cap = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.05, 0.3), this.cutCapMat);
-          cap.position.set(wx, h - 0.02, wz);
+          cap.position.set(wx, activeY + h - 0.02, wz);
           this.wallGroup.add(cap);
         }
       }
     }
 
-    // 3. Grand Architectural Main Entrance Portico, Canopy & Company Signage!
-    this.buildEntrancePortico(entrance, state);
-
-    // 4. Internal warm-timber room dividers with automatic open doorways
     for (const segs of internalRuns.values()) {
       const doorIndex = Math.floor(segs.length / 2);
       segs.forEach((seg, idx) => {
-        this.addWallSegment(seg.x, seg.z, seg.edge, idx === doorIndex ? 'doorway' : 'glass_mid', this.cutawayMode);
+        this.addWallSegment(seg.x, seg.z, seg.edge, idx === doorIndex ? 'doorway' : 'glass_mid', true, activeY);
       });
     }
 
-    // 5. Complete Modern Coastal Rooftop (when Cutaway is OFF / City Panorama mode)
-    if (!this.cutawayMode && allBuilt.length) {
-      this.buildArchitecturalRoof(state, allBuilt, entrance);
+    // 6. Sleek Illuminated Glass Elevator Floor Pad when building has >= 2 floors!
+    if (hqFloors >= 2 && activeBuilt.length) {
+      const elev = findElevatorTile(state, activeF);
+      const ew = gridToWorld(elev.x, elev.z);
+      const eg = new THREE.Group();
+      eg.position.set(ew.x, activeY + 0.015, ew.z);
+      const plate = new THREE.Mesh(
+        new THREE.BoxGeometry(T * 0.86, 0.03, T * 0.86),
+        new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.45, metalness: 0.35 }),
+      );
+      eg.add(plate);
+      const borderMat = new THREE.MeshStandardMaterial({
+        color: '#f59e0b', emissive: '#f59e0b', emissiveIntensity: 0.65, roughness: 0.3,
+      });
+      this.campusGlowMats.push(borderMat);
+      for (const [bx, bz, bw, bd] of [
+        [0, -T * 0.41, T * 0.86, 0.06],
+        [0, T * 0.41, T * 0.86, 0.06],
+        [-T * 0.41, 0, 0.06, T * 0.86],
+        [T * 0.41, 0, 0.06, T * 0.86],
+      ]) {
+        const bar = new THREE.Mesh(new THREE.BoxGeometry(bw, 0.04, bd), borderMat);
+        bar.position.set(bx, 0.02, bz);
+        eg.add(bar);
+      }
+      // Corner glass elevator beacon bollards
+      for (const sx of [-T * 0.38, T * 0.38]) {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.48, 0.08), this.extDarkFrameMat);
+        post.position.set(sx, 0.24, -T * 0.38);
+        eg.add(post);
+      }
+      const badgeTex = makeSignTexture(`THANG MÁY · T${activeF}`, `TÒA NHÀ ${hqFloors} TẦNG`, '#0f172a', '#fde047');
+      const badgeMat = new THREE.MeshStandardMaterial({
+        map: badgeTex, emissive: '#ffffff', emissiveMap: badgeTex, emissiveIntensity: 0.35, roughness: 0.3,
+      });
+      this.campusGlowMats.push(badgeMat);
+      const badge = new THREE.Mesh(new THREE.BoxGeometry(T * 0.78, 0.34, 0.05), badgeMat);
+      badge.position.set(0, 0.42, -T * 0.38);
+      eg.add(badge);
+      this.wallGroup.add(eg);
     }
   }
 
-  addWallSegment(gx, gz, edge, style, isCutaway) {
+  _buildFloor1FacadeAndSlabs(state, f1Built, entrance, isCutaway) {
+    const f1Grid = getFloorGrid(state, 1) || state.grid;
+    const dummy = new THREE.Object3D();
+    const slabGeo = new THREE.BoxGeometry(T, 0.08, T);
+    if (f1Built.length) {
+      const inst = new THREE.InstancedMesh(slabGeo, this.extStuccoMat, f1Built.length);
+      inst.receiveShadow = true;
+      f1Built.forEach((c, i) => {
+        const w = gridToWorld(c.x, c.z);
+        dummy.position.set(w.x, -0.04, w.z);
+        dummy.updateMatrix();
+        inst.setMatrixAt(i, dummy.matrix);
+      });
+      this.roomGroup.add(inst);
+    }
+
+    const dirs = [
+      { dx: 0, dz: -1, edge: 'N' },
+      { dx: 0, dz: 1, edge: 'S' },
+      { dx: -1, dz: 0, edge: 'W' },
+      { dx: 1, dz: 0, edge: 'E' },
+    ];
+    for (const c of f1Built) {
+      for (const d of dirs) {
+        const nx = c.x + d.dx;
+        const nz = c.z + d.dz;
+        if (inBounds(nx, nz) && f1Grid[tileIndex(nx, nz)]) continue;
+        const isMainDoor = d.edge === 'S'
+          && c.z === entrance.z
+          && c.x >= entrance.x
+          && c.x < entrance.x + entrance.span;
+        const style = isMainDoor ? 'ext_entrance_door' : (c.rm === 'ceo' && ((c.x + c.z) % 3 !== 0) ? 'ext_solid' : 'ext_curtain');
+        this.addWallSegment(c.x, c.z, d.edge, style, isCutaway, 0);
+      }
+    }
+  }
+
+  _buildLowerSolidStories(state, activeF, entrance, collectCells) {
+    const f1Built = collectCells(1);
+    this._buildFloor1FacadeAndSlabs(state, f1Built, entrance, false);
+    const storyH = EXT_WALL_H;
+    const deckGeo = new THREE.BoxGeometry(T + 0.02, 0.16, T + 0.02);
+    const dummy = new THREE.Object3D();
+
+    const addTerraceDeck = (cells, roofY) => {
+      if (!cells.length) return;
+      const cellSet = new Set(cells.map((c) => tileIndex(c.x, c.z)));
+      const deckInst = new THREE.InstancedMesh(deckGeo, this.roofDeckMat, cells.length);
+      deckInst.receiveShadow = true;
+      cells.forEach((c, i) => {
+        const w = gridToWorld(c.x, c.z);
+        dummy.position.set(w.x, roofY, w.z);
+        dummy.updateMatrix();
+        deckInst.setMatrixAt(i, dummy.matrix);
+      });
+      this.roofGroup.add(deckInst);
+      const dirs = [
+        { dx: 0, dz: -1, ox: 0, oz: -T / 2, rot: 0 },
+        { dx: 0, dz: 1, ox: 0, oz: T / 2, rot: 0 },
+        { dx: -1, dz: 0, ox: -T / 2, oz: 0, rot: Math.PI / 2 },
+        { dx: 1, dz: 0, ox: T / 2, oz: 0, rot: Math.PI / 2 },
+      ];
+      for (const c of cells) {
+        const w = gridToWorld(c.x, c.z);
+        for (const d of dirs) {
+          const nx = c.x + d.dx;
+          const nz = c.z + d.dz;
+          if (inBounds(nx, nz) && cellSet.has(tileIndex(nx, nz))) continue;
+          const para = new THREE.Mesh(new THREE.BoxGeometry(T + 0.14, 0.30, 0.22), this.extStuccoMat);
+          para.position.set(w.x + d.ox, roofY + 0.20, w.z + d.oz);
+          para.rotation.y = d.rot;
+          this.roofGroup.add(para);
+        }
+      }
+    };
+
+    // Render any exposed lower terraces + solid stories 2..(activeF - 1) underneath the active floor!
+    for (let f = 1; f < activeF; f++) {
+      const curCells = collectCells(f);
+      const aboveCells = collectCells(f + 1);
+      const aboveSet = new Set(aboveCells.map((c) => tileIndex(c.x, c.z)));
+      const terrace = curCells.filter((c) => !aboveSet.has(tileIndex(c.x, c.z)));
+      if (terrace.length) addTerraceDeck(terrace, f * storyH + 0.04);
+
+      if (f >= 2 && curCells.length) {
+        const baseY = (f - 1) * storyH;
+        const fGrid = getFloorGrid(state, f);
+        const slabInst = new THREE.InstancedMesh(deckGeo, this.extStuccoMat, curCells.length);
+        slabInst.receiveShadow = true;
+        curCells.forEach((c, i) => {
+          const w = gridToWorld(c.x, c.z);
+          dummy.position.set(w.x, baseY + 0.06, w.z);
+          dummy.updateMatrix();
+          slabInst.setMatrixAt(i, dummy.matrix);
+        });
+        this.roofGroup.add(slabInst);
+
+        const dirs = [
+          { dx: 0, dz: -1, edge: 'N' },
+          { dx: 0, dz: 1, edge: 'S' },
+          { dx: -1, dz: 0, edge: 'W' },
+          { dx: 1, dz: 0, edge: 'E' },
+        ];
+        for (const c of curCells) {
+          for (const d of dirs) {
+            const nx = c.x + d.dx;
+            const nz = c.z + d.dz;
+            if (inBounds(nx, nz) && fGrid[tileIndex(nx, nz)]) continue;
+            this.addWallSegment(c.x, c.z, d.edge, 'ext_curtain', false, baseY);
+          }
+        }
+      }
+    }
+  }
+
+  addWallSegment(gx, gz, edge, style, isCutaway, baseY = 0) {
     const w = gridToWorld(gx, gz);
     const halfT = T / 2;
     const g = new THREE.Group();
 
     // Rotate so local +Z ALWAYS points OUTWARD from the building!
-    if (edge === 'S') { g.position.set(w.x, 0, w.z + halfT); g.rotation.y = 0; }
-    else if (edge === 'N') { g.position.set(w.x, 0, w.z - halfT); g.rotation.y = Math.PI; }
-    else if (edge === 'E') { g.position.set(w.x + halfT, 0, w.z); g.rotation.y = Math.PI / 2; }
-    else if (edge === 'W') { g.position.set(w.x - halfT, 0, w.z); g.rotation.y = -Math.PI / 2; }
+    if (edge === 'S') { g.position.set(w.x, baseY, w.z + halfT); g.rotation.y = 0; }
+    else if (edge === 'N') { g.position.set(w.x, baseY, w.z - halfT); g.rotation.y = Math.PI; }
+    else if (edge === 'E') { g.position.set(w.x + halfT, baseY, w.z); g.rotation.y = Math.PI / 2; }
+    else if (edge === 'W') { g.position.set(w.x - halfT, baseY, w.z); g.rotation.y = -Math.PI / 2; }
 
     const len = T + 0.06;
     const box = (bw, bh, bd, mat, px, py, pz) => {
@@ -1023,8 +1584,8 @@ export class OfficeWorld {
     this.wallGroup.add(g);
   }
 
-  buildArchitecturalRoof(state, allBuilt, entrance) {
-    const floors = Math.max(1, Math.min(3, state.hqFloors || 1));
+  buildArchitecturalRoof(state, allBuilt, entrance, collectCells = null) {
+    const floors = Math.max(1, Math.min(5, state.hqFloors || 1));
     const storyH = EXT_WALL_H;
     const deckGeo = new THREE.BoxGeometry(T + 0.02, 0.16, T + 0.02);
     const dummy = new THREE.Object3D();
@@ -1183,54 +1744,97 @@ export class OfficeWorld {
       }
     };
 
-    // Determine stepped upper-story footprints so Floor 2 & Floor 3 look like real terraced coastal tech towers!
+    const addTerraceShrubs = (terraceCells, yLevel, maxCount = 6) => {
+      terraceCells.filter((_, idx) => idx % 4 === 0).slice(0, maxCount).forEach((c) => {
+        const w = gridToWorld(c.x, c.z);
+        const bush = new THREE.Mesh(new THREE.DodecahedronGeometry(0.45, 1), this.hedgeMat);
+        bush.position.set(w.x, yLevel + 0.42, w.z);
+        bush.castShadow = true;
+        this.roofGroup.add(bush);
+      });
+    };
+
+    // Stack real player-built stories 2..floors so custom upper floor edits reflect 1:1 on the exterior 3D tower!
     let topCells = allBuilt;
     let topRoofY = storyH + 0.04;
 
-    if (floors >= 2) {
-      // Floor 1 deck covers wings not rising to Floor 2 (like ground-floor lounge terrace!)
-      const f2Cells = allBuilt.filter((c) => c.rm !== 'lounge');
-      const f2Set = new Set(f2Cells.map((c) => tileIndex(c.x, c.z)));
-      const f1Terrace = allBuilt.filter((c) => !f2Set.has(tileIndex(c.x, c.z)));
-      if (f1Terrace.length) buildFlatParapetRoof(f1Terrace, storyH + 0.04, false);
-
-      buildUpperStory(f2Cells.length >= 8 ? f2Cells : allBuilt, storyH, false);
-      topCells = f2Cells.length >= 8 ? f2Cells : allBuilt;
-      topRoofY = storyH * 2 + 0.04;
-    }
-
-    if (floors >= 3) {
-      // Floor 3 Executive Penthouse rises cleanly over CEO + Reception + Meeting core with lush Floor 2 sky-terrace!
-      const f3Cells = topCells.filter((c) => c.rm === 'ceo' || c.rm === 'reception' || c.rm === 'meeting');
-      if (f3Cells.length >= 8) {
-        const f3Set = new Set(f3Cells.map((c) => tileIndex(c.x, c.z)));
-        const f2Terrace = topCells.filter((c) => !f3Set.has(tileIndex(c.x, c.z)));
-        if (f2Terrace.length) {
-          buildFlatParapetRoof(f2Terrace, storyH * 2 + 0.04, false);
-          // Lush sky-garden planter shrubs on the 2nd-floor terrace!
-          f2Terrace.filter((_, idx) => idx % 4 === 0).slice(0, 6).forEach((c) => {
-            const w = gridToWorld(c.x, c.z);
-            const bush = new THREE.Mesh(new THREE.DodecahedronGeometry(0.45, 1), this.hedgeMat);
-            bush.position.set(w.x, storyH * 2 + 0.45, w.z);
-            bush.castShadow = true;
-            this.roofGroup.add(bush);
-          });
-        }
-        buildUpperStory(f3Cells, storyH * 2, true);
-        topCells = f3Cells;
-        topRoofY = storyH * 3 + 0.04;
-      } else {
-        buildUpperStory(topCells, storyH * 2, true);
-        topRoofY = storyH * 3 + 0.04;
+    for (let f = 2; f <= floors; f++) {
+      const realCells = collectCells ? collectCells(f) : [];
+      const curCells = realCells.length >= 4 ? realCells : topCells;
+      const curSet = new Set(curCells.map((c) => tileIndex(c.x, c.z)));
+      const lowerTerrace = topCells.filter((c) => !curSet.has(tileIndex(c.x, c.z)));
+      if (lowerTerrace.length) {
+        buildFlatParapetRoof(lowerTerrace, (f - 1) * storyH + 0.04, false);
+        if (f >= 3) addTerraceShrubs(lowerTerrace, (f - 1) * storyH, 6);
       }
+      buildUpperStory(curCells, (f - 1) * storyH, f >= 4 || f === floors);
+      topCells = curCells;
+      topRoofY = f * storyH + 0.04;
     }
 
     // Topmost roof deck + architectural glass skylight atrium
-    buildFlatParapetRoof(topCells, topRoofY, true);
+    buildFlatParapetRoof(topCells, topRoofY, floors < 5);
+
+    // Floor 5 Signature Rooftop Helipad + Illuminated Crown Beacons!
+    if (floors >= 5 && topCells.length) {
+      let minX = 99; let maxX = -1; let minZ = 99; let maxZ = -1;
+      for (const c of topCells) {
+        minX = Math.min(minX, c.x); maxX = Math.max(maxX, c.x);
+        minZ = Math.min(minZ, c.z); maxZ = Math.max(maxZ, c.z);
+      }
+      const centerW = gridToWorld((minX + maxX) / 2, (minZ + maxZ) / 2);
+      const padR = Math.min(2.6, Math.max(1.6, Math.min(maxX - minX + 1, maxZ - minZ + 1) * T * 0.34));
+      const padGroup = new THREE.Group();
+      padGroup.position.set(centerW.x, topRoofY + 0.14, centerW.z);
+
+      const padDeck = new THREE.Mesh(
+        new THREE.CylinderGeometry(padR, padR + 0.14, 0.16, 8),
+        new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.72 }),
+      );
+      padDeck.receiveShadow = true;
+      padGroup.add(padDeck);
+
+      const ringMat = new THREE.MeshStandardMaterial({
+        color: '#facc15', emissive: '#eab308', emissiveIntensity: 0.45, roughness: 0.3,
+      });
+      this.campusGlowMats.push(ringMat);
+      const ring = new THREE.Mesh(new THREE.RingGeometry(padR * 0.72, padR * 0.84, 24), ringMat);
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = 0.092;
+      padGroup.add(ring);
+
+      // Bold painted 'H' marking on Helipad
+      const hMat = new THREE.MeshBasicMaterial({ color: '#fef08a' });
+      const barH = padR * 0.82;
+      const barT = padR * 0.14;
+      for (const hx of [-padR * 0.24, padR * 0.24]) {
+        const leg = new THREE.Mesh(new THREE.PlaneGeometry(barT, barH), hMat);
+        leg.rotation.x = -Math.PI / 2;
+        leg.position.set(hx, 0.095, 0);
+        padGroup.add(leg);
+      }
+      const cross = new THREE.Mesh(new THREE.PlaneGeometry(padR * 0.56, barT), hMat);
+      cross.rotation.x = -Math.PI / 2;
+      cross.position.set(0, 0.095, 0);
+      padGroup.add(cross);
+
+      // 4 perimeter safety beacon lights
+      const beaconMat = new THREE.MeshStandardMaterial({
+        color: '#38bdf8', emissive: '#0ea5e9', emissiveIntensity: 0.8, roughness: 0.2,
+      });
+      this.campusGlowMats.push(beaconMat);
+      for (let i = 0; i < 4; i++) {
+        const a = (i * Math.PI) / 2 + Math.PI / 4;
+        const b = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 8), beaconMat);
+        b.position.set(Math.cos(a) * (padR * 0.92), 0.16, Math.sin(a) * (padR * 0.92));
+        padGroup.add(b);
+      }
+      this.roofGroup.add(padGroup);
+    }
 
     // Clean aligned 2x3 Architectural Solar Panel Array mounted on aluminum rails on topmost Meeting roof
     const solarZone = topCells.filter((c) => c.rm === 'meeting');
-    if (solarZone.length >= 6) {
+    if (solarZone.length >= 6 && floors < 5) {
       let minX = 99; let maxX = -1; let minZ = 99; let maxZ = -1;
       for (const c of solarZone) {
         minX = Math.min(minX, c.x); maxX = Math.max(maxX, c.x);
@@ -1255,9 +1859,9 @@ export class OfficeWorld {
       }
     }
 
-    // Sleek Rooftop HVAC Unit on topmost CEO wing
+    // Sleek Rooftop HVAC Unit on topmost CEO wing (floors 1..4)
     const ceoCell = topCells.find((c) => c.rm === 'ceo') || topCells[0];
-    if (ceoCell) {
+    if (ceoCell && floors < 5) {
       const w = gridToWorld(ceoCell.x + 1, ceoCell.z + 1);
       const hvac = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.85, 1.5), this.plinthGraniteMat);
       hvac.position.set(w.x, topRoofY + 0.48, w.z);
@@ -1272,13 +1876,23 @@ export class OfficeWorld {
 
     // Illuminated 3D Rooftop Sign mounted proudly on topmost south parapet!
     const entW = gridToWorld(entrance.x + (entrance.span - 1) * 0.5, entrance.z);
-    const roofSub = floors === 3 ? 'THIRD’S TOWER · 3 TẦNG' : floors === 2 ? 'TECH HUB · 2 TẦNG' : 'VŨNG TÀU · COASTAL TECH HQ';
+    const roofSub = floors >= 5
+      ? 'SIÊU TRỤ SỞ · 5 TẦNG + HELIPAD'
+      : floors === 4
+        ? 'TỔ HỢP R&D · 4 TẦNG'
+        : floors === 3
+          ? 'THIRD’S TOWER · 3 TẦNG'
+          : floors === 2
+            ? 'TECH HUB · 2 TẦNG'
+            : 'VŨNG TÀU · COASTAL TECH HQ';
     const roofSignTex = makeFasciaSignTexture(state.companyName || 'Third’s Studio', roofSub);
     const roofSignMat = new THREE.MeshStandardMaterial({
-      map: roofSignTex, emissive: '#ffffff', emissiveMap: roofSignTex, emissiveIntensity: 0.28, roughness: 0.35,
+      map: roofSignTex, emissive: '#ffffff', emissiveMap: roofSignTex, emissiveIntensity: floors >= 4 ? 0.42 : 0.28, roughness: 0.35,
     });
     this.campusGlowMats.push(roofSignMat);
-    const roofSign = new THREE.Mesh(new THREE.BoxGeometry(floors >= 2 ? 5.2 : 4.6, floors >= 2 ? 1.15 : 1.05, 0.18), roofSignMat);
+    const signW = floors >= 4 ? 6.0 : floors >= 2 ? 5.2 : 4.6;
+    const signH = floors >= 4 ? 1.32 : floors >= 2 ? 1.15 : 1.05;
+    const roofSign = new THREE.Mesh(new THREE.BoxGeometry(signW, signH, 0.18), roofSignMat);
     roofSign.position.set(entW.x, topRoofY + 0.98, entW.z + T / 2 - 0.16);
     roofSign.castShadow = true;
     this.roofGroup.add(roofSign);
@@ -1287,7 +1901,7 @@ export class OfficeWorld {
     this.roofGroup.traverse((o) => { o.userData.isHqBuilding = true; });
   }
 
-  // --- Dynamic Landscaped Corporate Campus (auto-clears whenever player expands rooms!) ---
+  // --- Dynamic Landscaped Corporate Mega-Campus 32x32 (auto-clears whenever player expands rooms!) ---
 
   rebuildCampusGrounds(state) {
     disposeGroup(this.campusGroup);
@@ -1320,14 +1934,14 @@ export class OfficeWorld {
     };
 
     // 1. Grand Travertine Main Entrance Promenade connecting Main Glass Doors straight to Thuy Van Sidewalk!
-    const walkStartZ = Math.min(15.2, entEdgeZ + 0.35);
-    const walkEndZ = 15.6;
+    const B = HALF + 0.65; // 26.25 for 32x32 mega-campus
+    const walkStartZ = Math.min(B - 0.1, entEdgeZ + 0.35);
+    const walkEndZ = HALF + 1.2; // 26.8
     if (walkEndZ > walkStartZ + 0.4) {
       const walkLen = walkEndZ - walkStartZ;
       const walkW = Math.max(3.8, entrance.span * T + 1.0);
       const walkCenterZ = (walkStartZ + walkEndZ) / 2;
 
-      // Dark granite border + warm travertine walkway slab
       const curb = new THREE.Mesh(new THREE.BoxGeometry(walkW + 0.36, 0.03, walkLen), this.plinthGraniteMat);
       curb.position.set(entX, CAMPUS_Y + 0.015, walkCenterZ);
       curb.receiveShadow = true;
@@ -1339,12 +1953,11 @@ export class OfficeWorld {
       this.campusGroup.add(pave);
 
       // Garden bollard lights lining the entrance promenade
-      for (let bz = walkStartZ + 1.8; bz < walkEndZ - 0.6; bz += 2.6) {
+      for (let bz = walkStartZ + 1.8; bz < walkEndZ - 0.6; bz += 3.2) {
         addBollard(entX - walkW / 2 - 0.32, bz);
         addBollard(entX + walkW / 2 + 0.32, bz);
       }
 
-      // Mark strictly the central promenade tiles occupied so flanking reflecting pool & patio fit cleanly!
       for (let gz = entrance.z + 1; gz < GRID.SIZE; gz++) {
         for (let gx = entrance.x; gx < entrance.x + entrance.span; gx++) {
           usedExterior.add(`${gx},${gz}`);
@@ -1352,8 +1965,8 @@ export class OfficeWorld {
       }
     }
 
-    // 2. Architectural Perimeter Campus Border Wall & Clipped Hedges (outside 18x18 grid at +/-15.05)
-    // Leaves crisp openings at South Pedestrian Promenade (entX +/- 2.4) and East Parking Driveway (Z = 4.6..9.8)!
+    // 2. Architectural Perimeter Campus Border Wall & Clipped Hedges (outside 32x32 grid at +/-26.25)
+    // Leaves crisp openings at South Pedestrian Promenade (entX +/- 2.6) and East Parking Driveway (Z = 4.6..9.8)!
     const addPerimeterSegment = (x0, z0, x1, z1) => {
       const len = Math.hypot(x1 - x0, z1 - z0);
       if (len < 0.8) return;
@@ -1374,20 +1987,15 @@ export class OfficeWorld {
       this.campusGroup.add(hedge);
     };
 
-    const B = 15.05;
     const southGapL = Math.max(-B + 1.5, entX - 2.6);
     const southGapR = Math.min(B - 1.5, entX + 2.6);
-    // South perimeter (split cleanly around Main Entrance Promenade)
     addPerimeterSegment(-B, B, southGapL, B);
     addPerimeterSegment(southGapR, B, B, B);
-    // North & West continuous low hedge walls
     addPerimeterSegment(-B, -B, B, -B);
     addPerimeterSegment(-B, -B, -B, B);
-    // East perimeter (split cleanly around Parking Driveway at Z = 4.6 .. 9.8!)
     addPerimeterSegment(B, -B, B, 4.6);
     addPerimeterSegment(B, 9.8, B, B);
 
-    // Architectural corner stone pilasters
     for (const [px, pz] of [[-B, -B], [B, -B], [-B, B], [B, B], [southGapL, B], [southGapR, B], [B, 4.6], [B, 9.8]]) {
       const pil = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.92, 0.56), this.extStuccoMat);
       pil.position.set(px, CAMPUS_Y + 0.46, pz);
@@ -1400,8 +2008,8 @@ export class OfficeWorld {
 
     // 3. Corporate Stone Monument Sign at South-West Campus Entrance!
     const monGroup = new THREE.Group();
-    const monX = Math.max(-13.2, southGapL - 2.6);
-    monGroup.position.set(monX, CAMPUS_Y, 14.3);
+    const monX = Math.max(-B + 2.2, southGapL - 2.8);
+    monGroup.position.set(monX, CAMPUS_Y, B - 0.75);
     const monBase = new THREE.Mesh(new THREE.BoxGeometry(3.5, 0.34, 0.72), this.plinthGraniteMat);
     monBase.position.y = 0.17;
     monBase.castShadow = true;
@@ -1425,66 +2033,64 @@ export class OfficeWorld {
     monGroup.add(monPlaque);
     this.campusGroup.add(monGroup);
 
-    // 4. Dynamic Employee Parking Lot & Shaded Motorbike Bay (East unbuilt campus zone connected to Hoang Hoa Tham!)
+    // 4. Dynamic Employee Parking Lot & Shaded Motorbike Bay (Outer East perimeter tiles x=29..31, z=19..21 -> Z = 4.8..9.6!)
     const parkingCars = ['car/sedan', 'car/suv', 'car/hatchback-sports', 'car/sedan-sports'];
     const stripeMat = new THREE.MeshBasicMaterial({ color: '#f8fafc' });
+    const eastX0 = GRID.SIZE - 3; // 29
+    const eastX1 = GRID.SIZE - 1; // 31
 
-    // Main East driveway pad (tiles x=15..17, z=12..14 -> Z = 4.8 .. 9.6, connecting to East apron at Z=7.2!)
-    if (isRectEmpty(state, 15, 12, 17, 14)) {
+    if (isRectEmpty(state, eastX0, 19, eastX1, 21)) {
       const pad = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.04, 4.8), this.asphaltMat);
-      pad.position.set(12.6, CAMPUS_Y + 0.02, 7.2);
+      pad.position.set(23.8, CAMPUS_Y + 0.02, 7.2);
       pad.receiveShadow = true;
       this.campusGroup.add(pad);
-      markUsed(15, 12, 17, 14);
+      markUsed(eastX0, 19, eastX1, 21);
 
-      // Upper Parking Bays (tiles x=15..17, z=8..11 -> Z = -1.6 .. 4.8)
-      if (isRectEmpty(state, 15, 8, 17, 11)) {
+      // Upper Parking Bays (tiles x=29..31, z=15..18 -> Z = -1.6 .. 4.8)
+      if (isRectEmpty(state, eastX0, 15, eastX1, 18)) {
         const upperLot = new THREE.Mesh(new THREE.BoxGeometry(4.8, 0.04, 6.4), this.asphaltMat);
-        upperLot.position.set(12.0, CAMPUS_Y + 0.02, 1.6);
+        upperLot.position.set(23.2, CAMPUS_Y + 0.02, 1.6);
         upperLot.receiveShadow = true;
         this.campusGroup.add(upperLot);
-        markUsed(15, 8, 17, 11);
+        markUsed(eastX0, 15, eastX1, 18);
 
-        // 2 neat perpendicular stalls with parked employee cars
         const stallZs = [0.2, 2.8];
         stallZs.forEach((sz, idx) => {
           const line = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 0.1), stripeMat);
           line.rotation.x = -Math.PI / 2;
-          line.position.set(12.0, CAMPUS_Y + 0.045, sz - 1.25);
+          line.position.set(23.2, CAMPUS_Y + 0.045, sz - 1.25);
           this.campusGroup.add(line);
 
           const stop = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.12, 1.4), this.slabEdgeMat);
-          stop.position.set(10.35, CAMPUS_Y + 0.08, sz);
+          stop.position.set(21.55, CAMPUS_Y + 0.08, sz);
           this.campusGroup.add(stop);
 
           const car = cloneCityAsset(parkingCars[idx], 0.98);
           if (car) {
-            car.position.set(12.05, CAMPUS_Y + 0.04, sz);
+            car.position.set(23.25, CAMPUS_Y + 0.04, sz);
             car.rotation.y = -Math.PI / 2;
             this.campusGroup.add(car);
           }
         });
       }
 
-      // Lower South-East Parking Court (tiles x=12..17, z=15..16 -> X = 4.8..14.8, Z = 9.4..14.2)
-      if (isRectEmpty(state, 12, 15, 17, 16)) {
+      // Lower South-East Parking Court (tiles x=26..31, z=22..24 -> X = 16.0..25.6, Z = 9.6..14.4)
+      if (isRectEmpty(state, eastX0 - 3, 22, eastX1, 24)) {
         const lowerLot = new THREE.Mesh(new THREE.BoxGeometry(10.0, 0.04, 4.8), this.asphaltMat);
-        lowerLot.position.set(9.8, CAMPUS_Y + 0.02, 11.8);
+        lowerLot.position.set(21.0, CAMPUS_Y + 0.02, 11.8);
         lowerLot.receiveShadow = true;
         this.campusGroup.add(lowerLot);
-        markUsed(12, 15, 17, 16);
+        markUsed(eastX0 - 3, 22, eastX1, 24);
 
-        // Seamless connector pad between driveway and lower lot (zero seam gap!)
-        if (isRectEmpty(state, 12, 12, 14, 14)) {
+        if (isRectEmpty(state, eastX0 - 3, 19, eastX0 - 1, 21)) {
           const conn = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.04, 4.8), this.asphaltMat);
-          conn.position.set(7.4, CAMPUS_Y + 0.02, 7.2);
+          conn.position.set(18.6, CAMPUS_Y + 0.02, 7.2);
           conn.receiveShadow = true;
           this.campusGroup.add(conn);
-          markUsed(12, 12, 14, 14);
+          markUsed(eastX0 - 3, 19, eastX0 - 1, 21);
         }
 
-        // 2 vertical stalls with parked cars + shaded bike/scooter shelter grounded on concrete bay pad
-        [6.6, 9.2].forEach((sx, idx) => {
+        [17.8, 20.4].forEach((sx, idx) => {
           const line = new THREE.Mesh(new THREE.PlaneGeometry(0.1, 3.2), stripeMat);
           line.rotation.x = -Math.PI / 2;
           line.position.set(sx - 1.25, CAMPUS_Y + 0.046, 11.4);
@@ -1497,9 +2103,8 @@ export class OfficeWorld {
           }
         });
 
-        // Sleek shaded motorbike/bike rack canopy seated squarely on concrete pad inside lowerLot!
         const shed = new THREE.Group();
-        shed.position.set(12.6, CAMPUS_Y + 0.042, 11.6);
+        shed.position.set(23.8, CAMPUS_Y + 0.042, 11.6);
         const shedBase = new THREE.Mesh(new THREE.BoxGeometry(3.1, 0.05, 2.5), this.slabEdgeMat);
         shedBase.position.y = 0.025;
         shedBase.receiveShadow = true;
@@ -1514,7 +2119,6 @@ export class OfficeWorld {
           p.position.set(px, 0.84, pz);
           shed.add(p);
         }
-        // Stylized parked scooters under rack
         const scColors = ['#ef4444', '#0ea5e9', '#f59e0b'];
         scColors.forEach((col, i) => {
           const sc = new THREE.Mesh(
@@ -1529,18 +2133,17 @@ export class OfficeWorld {
       }
     }
 
-    // 5. Architectural Reflecting Water Pool beside Main Promenade (tiles x=10..11, z=13..15 between walkway & parking!)
-    if (isRectEmpty(state, 10, 13, 11, 15) && !usedExterior.has('10,14') && !usedExterior.has('11,14')) {
-      const pw = { x: 3.55, z: 8.8 };
-      const rim = new THREE.Mesh(new THREE.BoxGeometry(2.15, 0.28, 3.8), this.extStuccoMat);
+    // 5. Architectural Reflecting Water Pool beside Main Promenade (tiles x=18..19, z=24..26)
+    if (isRectEmpty(state, 18, 24, 19, 26) && !usedExterior.has('18,25') && !usedExterior.has('19,25')) {
+      const pw = gridToWorld(18.5, 25);
+      const rim = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.28, 4.0), this.extStuccoMat);
       rim.position.set(pw.x, CAMPUS_Y + 0.14, pw.z);
       rim.castShadow = true;
       rim.receiveShadow = true;
       this.campusGroup.add(rim);
-      const water = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.16, 3.4), this.waterMat);
+      const water = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.16, 3.6), this.waterMat);
       water.position.set(pw.x, CAMPUS_Y + 0.22, pw.z);
       this.campusGroup.add(water);
-      // Central modern stone water spout + ripple ring
       const spout = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.26, 0.54, 10), this.plinthGraniteMat);
       spout.position.set(pw.x, CAMPUS_Y + 0.36, pw.z);
       this.campusGroup.add(spout);
@@ -1551,20 +2154,19 @@ export class OfficeWorld {
       jet.position.set(pw.x, CAMPUS_Y + 0.66, pw.z);
       jet.scale.set(1.1, 0.65, 1.1);
       this.campusGroup.add(jet);
-      markUsed(10, 13, 11, 15);
+      markUsed(18, 24, 19, 26);
     }
 
-    // 6. Sea-View Outdoor Café Deck / Break Courtyard (South-West tiles x=4..6, z=14..16 if empty!)
-    if (isRectEmpty(state, 4, 14, 6, 16) && !usedExterior.has('6,15')) {
-      const dw = gridToWorld(5, 15);
+    // 6. Sea-View Outdoor Café Deck / Break Courtyard (South-West foreground tiles x=10..12, z=25..27)
+    if (isRectEmpty(state, 10, 25, 12, 27) && !usedExterior.has('12,26')) {
+      const dw = gridToWorld(11, 26);
       const deck = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.10, 3.8), this.deckWoodMat);
       deck.position.set(dw.x, CAMPUS_Y + 0.05, dw.z);
       deck.receiveShadow = true;
       deck.castShadow = true;
       this.campusGroup.add(deck);
-      markUsed(4, 14, 6, 16);
+      markUsed(10, 25, 12, 27);
 
-      // 2 Outdoor coastal café tables + crisp umbrellas + chairs
       const umbMat = new THREE.MeshStandardMaterial({ color: '#0d9488', roughness: 0.65, side: THREE.DoubleSide });
       const topMat = new THREE.MeshStandardMaterial({ color: '#fafaf9', roughness: 0.55 });
       for (const ox of [-1.15, 1.15]) {
@@ -1590,17 +2192,21 @@ export class OfficeWorld {
       }
     }
 
-    // 7. Lush Campus Lawn Trees, Coastal Corner Palms & Shrubs (strictly on clear unbuilt perimeter tiles!)
+    // 7. Lush Mega-Campus Perimeter Trees & Coastal Corner Palms (auto-cleared whenever player builds rooms!)
     const candidateTrees = [
-      { gx: 1, gz: 1, kind: 'tree', sc: 0.95 },
-      { gx: 1, gz: 6, kind: 'tree', sc: 0.85 },
-      { gx: 1, gz: 11, kind: 'tree', sc: 0.88 },
-      { gx: 1, gz: 15, kind: 'palm', sc: 0.92, lean: 0.14 },
-      { gx: 5, gz: 1, kind: 'tree', sc: 0.88 },
-      { gx: 10, gz: 1, kind: 'tree', sc: 0.92 },
-      { gx: 15, gz: 1, kind: 'tree', sc: 0.96 },
-      { gx: 16, gz: 4, kind: 'tree', sc: 0.84 },
-      { gx: 16, gz: 16, kind: 'palm', sc: 0.88, lean: -0.12 },
+      { gx: 1, gz: 1, kind: 'tree', sc: 1.0 },
+      { gx: 1, gz: 8, kind: 'tree', sc: 0.90 },
+      { gx: 1, gz: 16, kind: 'tree', sc: 0.92 },
+      { gx: 1, gz: 24, kind: 'tree', sc: 0.88 },
+      { gx: 1, gz: 30, kind: 'palm', sc: 0.98, lean: 0.14 },
+      { gx: 8, gz: 1, kind: 'tree', sc: 0.92 },
+      { gx: 16, gz: 1, kind: 'tree', sc: 0.96 },
+      { gx: 24, gz: 1, kind: 'tree', sc: 0.94 },
+      { gx: 30, gz: 1, kind: 'tree', sc: 1.0 },
+      { gx: 30, gz: 8, kind: 'tree', sc: 0.88 },
+      { gx: 30, gz: 30, kind: 'palm', sc: 0.96, lean: -0.14 },
+      { gx: 8, gz: 30, kind: 'palm', sc: 0.92, lean: 0.12 },
+      { gx: 24, gz: 30, kind: 'palm', sc: 0.92, lean: -0.12 },
     ];
     candidateTrees.forEach((t, i) => {
       if (usedExterior.has(`${t.gx},${t.gz}`)) return;
@@ -1628,7 +2234,11 @@ export class OfficeWorld {
     this.furnMeshes.clear();
     this.animatedLeds = [];
 
+    const activeF = this.getActiveFloor(state);
+    const activeY = this.getActiveBaseY(state);
+
     for (const item of state.furniture) {
+      if ((item.floor || 1) !== activeF) continue;
       const def = FURNITURE[item.type];
       if (!def) continue;
       const mesh = createFurnitureMesh(item.type);
@@ -1639,7 +2249,7 @@ export class OfficeWorld {
       const cz = item.z + (fd - 1) * 0.5;
       const wpos = gridToWorld(cx, cz);
 
-      mesh.position.set(wpos.x, 0.005, wpos.z);
+      mesh.position.set(wpos.x, activeY + 0.005, wpos.z);
       mesh.rotation.y = (r * Math.PI) / 2;
       mesh.userData.furnId = item.id;
 
@@ -1655,11 +2265,14 @@ export class OfficeWorld {
 
   syncStaff(state, dt, timeSec) {
     const alive = new Set();
-    const cw = this.container.clientWidth;
-    const ch = this.container.clientHeight;
+    const cw = this._viewW;
+    const ch = this._viewH;
     const activeBubbles = new Set();
+    const proj = this._projVec;
+    const activeF = this.getActiveFloor(state);
+    const activeY = this.getActiveBaseY(state);
 
-    const updateBubble = (id, wx, wz, bubble) => {
+    const updateBubble = (id, wx, wy, wz, bubble) => {
       if (!bubble || !this.cutawayMode) return;
       activeBubbles.add(id);
       let el = this.bubbleEls.get(id);
@@ -1674,11 +2287,14 @@ export class OfficeWorld {
         el.dataset.kind = bubble.kind || 'chat';
         el.textContent = bubble.text;
       }
-      const p = new THREE.Vector3(wx, 1.72, wz);
-      p.project(this.camera);
-      const sx = (p.x * 0.5 + 0.5) * cw;
-      const sy = (-p.y * 0.5 + 0.5) * ch;
-      el.style.transform = `translate(-50%, -100%) translate(${sx.toFixed(1)}px, ${sy.toFixed(1)}px)`;
+      proj.set(wx, wy + 1.72, wz).project(this.camera);
+      const sx = (proj.x * 0.5 + 0.5) * cw;
+      const sy = (-proj.y * 0.5 + 0.5) * ch;
+      if (Math.abs((el._lx ?? -9999) - sx) > 0.4 || Math.abs((el._ly ?? -9999) - sy) > 0.4) {
+        el._lx = sx;
+        el._ly = sy;
+        el.style.transform = `translate(-50%, -100%) translate(${sx.toFixed(1)}px, ${sy.toFixed(1)}px)`;
+      }
     };
 
     for (const st of state.staff) {
@@ -1692,8 +2308,12 @@ export class OfficeWorld {
         this.staffActors.set(st.id, actor);
       }
 
+      const onFloor = (st.floor || 1) === activeF;
+      actor.group.visible = onFloor && this.cutawayMode;
+      if (!onFloor) continue;
+
       const wpos = gridToWorld(st.x, st.z);
-      actor.group.position.set(wpos.x, 0.01, wpos.z);
+      actor.group.position.set(wpos.x, activeY + 0.01, wpos.z);
 
       const targetRot = st.facing || 0;
       let diff = targetRot - actor.group.rotation.y;
@@ -1731,7 +2351,7 @@ export class OfficeWorld {
 
       actor.setAction(action, mood);
       actor.update(dt, state.speed === 0 ? 0.2 : state.speed);
-      updateBubble(st.id, wpos.x, wpos.z, st.bubble);
+      updateBubble(st.id, wpos.x, activeY, wpos.z, st.bubble);
     }
 
     for (const [id, actor] of this.staffActors.entries()) {
@@ -1741,7 +2361,7 @@ export class OfficeWorld {
       }
     }
 
-    // Visiting Vung Tau clients entering through the Main Glass Entrance into Reception Lobby
+    // Visiting Vung Tau clients entering through the Main Glass Entrance into Floor 1 Reception Lobby
     const aliveVis = new Set();
     for (const v of (state.visitors || [])) {
       aliveVis.add(v.id);
@@ -1751,6 +2371,9 @@ export class OfficeWorld {
         this.staffGroup.add(actor.group);
         this.visitorActors.set(v.id, actor);
       }
+      const visVisible = activeF === 1 && this.cutawayMode;
+      actor.group.visible = visVisible;
+      if (!visVisible) continue;
       const wp = gridToWorld(v.x, v.z);
       actor.group.position.set(wp.x, 0.01, wp.z);
       let diff = (v.facing || 0) - actor.group.rotation.y;
@@ -1759,7 +2382,7 @@ export class OfficeWorld {
       actor.group.rotation.y += diff * Math.min(1, dt * 10);
       actor.setAction(v.phase === 'greeting' ? 'chatting' : 'walking', v.phase === 'greeting' ? 'excited' : 'normal');
       actor.update(dt, state.speed === 0 ? 0.2 : state.speed);
-      updateBubble(v.id, wp.x, wp.z, v.bubble);
+      updateBubble(v.id, wp.x, 0, wp.z, v.bubble);
     }
 
     for (const [id, actor] of this.visitorActors.entries()) {
@@ -1776,23 +2399,38 @@ export class OfficeWorld {
       }
     }
 
-    // Update selection ring position (Chibi staff, furniture, OR selected Vung Tau city property!)
-    if (this.selectedPropertyId && CITY_PROPERTIES[this.selectedPropertyId]) {
+    // Update selection ring position (Chibi staff, furniture, outdoor landscape, city property, OR Mega Land Plot!)
+    if (this.selectedPlotId && LAND_PLOTS[this.selectedPlotId]) {
+      const lp = LAND_PLOTS[this.selectedPlotId];
+      this.selectRing.position.set(lp.x, 0.25, lp.z);
+      this.selectRing.scale.setScalar(Math.max(lp.w, lp.d) * 0.56 + Math.sin(timeSec * 3.5) * 0.45);
+      this.selectRing.visible = true;
+    } else if (this.selectedPropertyId && CITY_PROPERTIES[this.selectedPropertyId]) {
       const pdef = CITY_PROPERTIES[this.selectedPropertyId];
       const ringY = pdef.id === 'prop_lighthouse' ? 0.14 : 0.09;
       this.selectRing.position.set(pdef.x, ringY, pdef.z);
       const baseSc = pdef.id === 'prop_lighthouse' ? 11.5 : 8.2;
       this.selectRing.scale.setScalar(baseSc + Math.sin(timeSec * 4) * 0.35);
       this.selectRing.visible = true;
-    } else if (this.cutawayMode && this.selectedStaffId && this.staffActors.has(this.selectedStaffId)) {
+    } else if (this.selectedLandId && this.landMeshes.has(this.selectedLandId)) {
+      const p = this.landMeshes.get(this.selectedLandId).position;
+      this.selectRing.position.set(p.x, p.y + 0.06, p.z);
+      this.selectRing.scale.setScalar(2.1 + Math.sin(timeSec * 4) * 0.08);
+      this.selectRing.visible = true;
+    } else if (this.cutawayMode && this.selectedStaffId && this.staffActors.has(this.selectedStaffId) && this.staffActors.get(this.selectedStaffId).group.visible) {
       const p = this.staffActors.get(this.selectedStaffId).group.position;
-      this.selectRing.position.set(p.x, 0.05, p.z);
+      this.selectRing.position.set(p.x, p.y + 0.04, p.z);
       this.selectRing.scale.setScalar(1 + Math.sin(timeSec * 5) * 0.06);
       this.selectRing.visible = true;
     } else if (this.cutawayMode && this.selectedFurnId && this.furnMeshes.has(this.selectedFurnId)) {
       const p = this.furnMeshes.get(this.selectedFurnId).position;
-      this.selectRing.position.set(p.x, 0.05, p.z);
+      this.selectRing.position.set(p.x, p.y + 0.045, p.z);
       this.selectRing.scale.setScalar(1.4 + Math.sin(timeSec * 4) * 0.05);
+      this.selectRing.visible = true;
+    } else if (this.cutawayMode && this.selectedLandId && this.landMeshes.has(this.selectedLandId)) {
+      const p = this.landMeshes.get(this.selectedLandId).position;
+      this.selectRing.position.set(p.x, p.y + 0.055, p.z);
+      this.selectRing.scale.setScalar(1.65 + Math.sin(timeSec * 4) * 0.06);
       this.selectRing.visible = true;
     } else {
       this.selectRing.visible = false;
@@ -1801,7 +2439,10 @@ export class OfficeWorld {
     // Drain simulation floating popups into projected 3D HUD badges
     while (state.popups.length) {
       const pop = state.popups.shift();
+      const popFloor = pop.floor || 1;
+      if (this.cutawayMode && popFloor !== activeF) continue;
       const wp = gridToWorld(pop.x, pop.z);
+      const popBaseY = (popFloor - 1) * EXT_WALL_H;
       const el = document.createElement('div');
       el.className = 'float-pop';
       el.textContent = pop.text;
@@ -1809,7 +2450,7 @@ export class OfficeWorld {
       this.popupLayer.appendChild(el);
       this.activePopups.push({
         el,
-        pos: new THREE.Vector3(wp.x, this.cutawayMode ? 2.05 : 3.6, wp.z),
+        pos: new THREE.Vector3(wp.x, popBaseY + (this.cutawayMode ? 2.05 : 3.6), wp.z),
         age: 0,
         maxAge: 1.5,
       });
@@ -1846,23 +2487,60 @@ export class OfficeWorld {
       this.overlayGroup.remove(this.ghostMesh);
       this.ghostMesh = null;
       this.ghostType = null;
+      this.ghostMat = null;
+      this.ghostBaseMat = null;
     }
-    if (this.tool.mode !== 'furniture' || !this.tool.furnType) return;
+    const isFurn = (this.tool.mode === 'furniture' || this.tool.mode === 'move_furniture') && this.tool.furnType;
+    const isLand = (this.tool.mode === 'landscape' || this.tool.mode === 'move_landscape') && this.tool.landType;
+    if (!isFurn && !isLand) return;
 
-    const mesh = createFurnitureMesh(this.tool.furnType);
+    const def = isLand ? LANDSCAPE[this.tool.landType] : FURNITURE[this.tool.furnType];
+    if (!def) return;
+    const wrap = new THREE.Group();
+    const mesh = isLand ? createLandscapeMesh(this.tool.landType) : createFurnitureMesh(this.tool.furnType);
+    const ghostMat = new THREE.MeshStandardMaterial({
+      color: '#22c55e', transparent: true, opacity: 0.62, roughness: 0.45,
+    });
     mesh.traverse((o) => {
       if (o.isMesh) {
         o.castShadow = false;
         o.receiveShadow = false;
-        o.material = new THREE.MeshStandardMaterial({
-          color: '#22c55e', transparent: true, opacity: 0.55, roughness: 0.5,
-        });
+        o.material = ghostMat;
       }
     });
-    mesh.visible = false;
-    this.ghostMesh = mesh;
-    this.ghostType = this.tool.furnType;
-    this.overlayGroup.add(mesh);
+    wrap.add(mesh);
+
+    // Clear ground footprint pad + bright front-facing chevron arrow so orientation is unmistakable!
+    const baseMat = new THREE.MeshBasicMaterial({
+      color: '#22c55e', transparent: true, opacity: 0.28, depthWrite: false, side: THREE.DoubleSide,
+    });
+    const pad = new THREE.Mesh(new THREE.PlaneGeometry(def.w * T * 0.94, def.d * T * 0.94), baseMat);
+    pad.rotation.x = -Math.PI / 2;
+    pad.position.y = 0.03;
+    wrap.add(pad);
+
+    // Directional front arrow pointing toward +Z (local front at rot=0, rotates with wrap.rotation.y!)
+    const arrowShape = new THREE.Shape();
+    arrowShape.moveTo(0, 0.34);
+    arrowShape.lineTo(0.24, 0.04);
+    arrowShape.lineTo(0.09, 0.04);
+    arrowShape.lineTo(0.09, -0.18);
+    arrowShape.lineTo(-0.09, -0.18);
+    arrowShape.lineTo(-0.09, 0.04);
+    arrowShape.lineTo(-0.24, 0.04);
+    arrowShape.closePath();
+    const arrowMat = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.92, depthWrite: false, side: THREE.DoubleSide });
+    const arrow = new THREE.Mesh(new THREE.ShapeGeometry(arrowShape), arrowMat);
+    arrow.rotation.x = Math.PI / 2;
+    arrow.position.set(0, 0.06, def.d * T * 0.5 + 0.26);
+    wrap.add(arrow);
+
+    wrap.visible = false;
+    this.ghostMesh = wrap;
+    this.ghostType = isLand ? this.tool.landType : this.tool.furnType;
+    this.ghostMat = ghostMat;
+    this.ghostBaseMat = baseMat;
+    this.overlayGroup.add(wrap);
   }
 
   updateGhostAt(cell) {
@@ -1871,48 +2549,134 @@ export class OfficeWorld {
       this.ghostMesh.visible = false;
       return;
     }
-    const def = FURNITURE[this.tool.furnType];
-    const r = this.tool.rot % 4;
+    const isLand = this.tool.mode === 'landscape' || this.tool.mode === 'move_landscape';
+    const def = isLand ? LANDSCAPE[this.tool.landType] : FURNITURE[this.tool.furnType];
+    if (!def) return;
+    const r = ((this.tool.rot % 4) + 4) % 4;
     const fw = r % 2 === 0 ? def.w : def.d;
     const fd = r % 2 === 0 ? def.d : def.w;
     const cx = cell.x + (fw - 1) * 0.5;
     const cz = cell.z + (fd - 1) * 0.5;
     const wp = gridToWorld(cx, cz);
 
-    const check = canPlaceFurniture(this.lastState, this.tool.furnType, cell.x, cell.z, r);
+    const activeY = isLand ? CAMPUS_Y + 0.04 : this.getActiveBaseY() + 0.03;
+    const check = isLand
+      ? canPlaceLandscape(this.lastState, this.tool.landType, cell.x, cell.z, r, { ignoreLandId: this.tool.mode === 'move_landscape' ? this.tool.landId : null })
+      : canPlaceFurniture(this.lastState, this.tool.furnType, cell.x, cell.z, r, { ignoreFurnId: this.tool.mode === 'move_furniture' ? this.tool.furnId : null });
     const col = check.ok ? '#22c55e' : '#ef4444';
-    this.ghostMesh.traverse((o) => { if (o.isMesh) o.material.color.set(col); });
-    this.ghostMesh.position.set(wp.x, 0.03, wp.z);
+    if (this.ghostMat) this.ghostMat.color.set(col);
+    if (this.ghostBaseMat) this.ghostBaseMat.color.set(col);
+    this.ghostMesh.position.set(wp.x, activeY, wp.z);
     this.ghostMesh.rotation.y = (r * Math.PI) / 2;
     this.ghostMesh.visible = true;
   }
 
-  clearDragPreview() {
-    disposeGroup(this.dragPreviewGroup);
+  hideCursorTip() {
+    if (this.cursorTipEl) this.cursorTipEl.hidden = true;
   }
 
-  updateRoomDragPreview(x0, z0, x1, z1) {
-    this.clearDragPreview();
-    if (!this.lastState) return;
-    const plan = previewRoomPaint(this.lastState, x0, z0, x1, z1, this.tool.roomType);
-    const col = plan.ok ? '#22c55e' : (plan.cells.length ? '#ef4444' : '#94a3b8');
-    const mat = new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.42, depthWrite: false });
-    const geo = new THREE.PlaneGeometry(T * 0.94, T * 0.94);
+  showCursorTip(clientX, clientY, text, color = '#2563eb') {
+    if (!this.cursorTipEl) return;
+    this.cursorTipEl.textContent = text;
+    this.cursorTipEl.style.borderColor = color;
+    this.cursorTipEl.style.transform = `translate(${Math.round(clientX + 18)}px, ${Math.round(clientY - 12)}px)`;
+    this.cursorTipEl.hidden = false;
+  }
 
+  clearDragPreview() {
+    disposeGroup(this.dragPreviewGroup);
+    this.hideCursorTip();
+  }
+
+  updateRoomDragPreview(x0, z0, x1, z1, ev = null) {
+    disposeGroup(this.dragPreviewGroup);
+    if (!this.lastState) return;
+    const rm = ROOMS[this.tool.roomType];
+    const plan = previewRoomPaint(this.lastState, x0, z0, x1, z1, this.tool.roomType);
+    const col = plan.ok ? (rm?.badgeColor || '#22c55e') : (plan.cells.length ? '#ef4444' : '#94a3b8');
+    const mat = new THREE.MeshBasicMaterial({
+      color: col, map: this.tileHoverTex, transparent: true, opacity: 0.82, depthWrite: false,
+    });
+    const geo = new THREE.PlaneGeometry(T * 0.96, T * 0.96);
+
+    const activeY = this.getActiveBaseY();
     const minX = Math.max(0, Math.min(x0, x1));
     const maxX = Math.min(GRID.SIZE - 1, Math.max(x0, x1));
     const minZ = Math.max(0, Math.min(z0, z1));
     const maxZ = Math.min(GRID.SIZE - 1, Math.max(z0, z1));
+    const w = maxX - minX + 1;
+    const h = maxZ - minZ + 1;
     for (let x = minX; x <= maxX; x++) {
       for (let z = minZ; z <= maxZ; z++) {
         const m = new THREE.Mesh(geo, mat);
         const wp = gridToWorld(x, z);
         m.rotation.x = -Math.PI / 2;
-        m.position.set(wp.x, 0.06, wp.z);
+        m.position.set(wp.x, activeY + 0.11, wp.z);
         this.dragPreviewGroup.add(m);
       }
     }
-    if (this.cb.onRoomPreview) this.cb.onRoomPreview(plan);
+
+    // Crisp raised glowing perimeter frame around the entire room footprint (Sims-style clarity!)
+    const pMin = gridToWorld(minX, minZ);
+    const pMax = gridToWorld(maxX, maxZ);
+    const frameW = w * T;
+    const frameD = h * T;
+    const cx = (pMin.x + pMax.x) * 0.5;
+    const cz = (pMin.z + pMax.z) * 0.5;
+    const wallH = 0.24;
+    const wallT = 0.08;
+    const borderMat = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.92 });
+    const barN = new THREE.Mesh(new THREE.BoxGeometry(frameW + wallT, wallH, wallT), borderMat);
+    barN.position.set(cx, activeY + wallH * 0.5 + 0.05, cz - frameD * 0.5);
+    const barS = barN.clone();
+    barS.position.z = cz + frameD * 0.5;
+    const barW = new THREE.Mesh(new THREE.BoxGeometry(wallT, wallH, frameD + wallT), borderMat);
+    barW.position.set(cx - frameW * 0.5, activeY + wallH * 0.5 + 0.05, cz);
+    const barE = barW.clone();
+    barE.position.x = cx + frameW * 0.5;
+    this.dragPreviewGroup.add(barN, barS, barW, barE);
+
+    if (ev) {
+      const costStr = this.lastState.admin ? 'Miễn phí' : (plan.cost ? `-$${plan.cost.toLocaleString('en-US')}` : '$0');
+      this.showCursorTip(ev.clientX, ev.clientY, `${rm?.short || 'Phòng'} ${w}×${h} (${plan.cells.length} ô) · ${costStr}`, col);
+    }
+    if (this.cb.onRoomPreview) this.cb.onRoomPreview({ ...plan, w, h, kind: 'paint' });
+  }
+
+  updateEraseDragPreview(x0, z0, x1, z1, ev = null) {
+    disposeGroup(this.dragPreviewGroup);
+    if (!this.lastState) return;
+    const plan = previewRoomClear(this.lastState, x0, z0, x1, z1);
+    const delMat = new THREE.MeshBasicMaterial({
+      color: '#ef4444', map: this.tileEraseTex, transparent: true, opacity: 0.88, depthWrite: false,
+    });
+    const blkMat = new THREE.MeshBasicMaterial({
+      color: '#f59e0b', map: this.tileHoverTex, transparent: true, opacity: 0.82, depthWrite: false,
+    });
+    const geo = new THREE.PlaneGeometry(T * 0.96, T * 0.96);
+
+    const activeY = this.getActiveBaseY();
+    for (const c of plan.cells) {
+      const m = new THREE.Mesh(geo, delMat);
+      const wp = gridToWorld(c.x, c.z);
+      m.rotation.x = -Math.PI / 2;
+      m.position.set(wp.x, activeY + 0.12, wp.z);
+      this.dragPreviewGroup.add(m);
+    }
+    for (const c of plan.blocked) {
+      const m = new THREE.Mesh(geo, blkMat);
+      const wp = gridToWorld(c.x, c.z);
+      m.rotation.x = -Math.PI / 2;
+      m.position.set(wp.x, activeY + 0.12, wp.z);
+      this.dragPreviewGroup.add(m);
+    }
+    if (ev) {
+      const tip = plan.cells.length
+        ? `Xóa ${plan.cells.length} ô${plan.refund ? ` · hoàn +$${plan.refund.toLocaleString('en-US')}` : ''}${plan.blocked.length ? ` (${plan.blocked.length} ô có đồ)` : ''}`
+        : (plan.blocked.length ? `Có đồ nội thất (${plan.blocked.length} ô) — dỡ đồ trước` : 'Không có ô sàn để xóa');
+      this.showCursorTip(ev.clientX, ev.clientY, tip, plan.cells.length ? '#ef4444' : '#f59e0b');
+    }
+    if (this.cb.onRoomPreview) this.cb.onRoomPreview({ ...plan, kind: 'erase' });
   }
 
   // --- Pointer & Keyboard Events ---
@@ -1934,8 +2698,16 @@ export class OfficeWorld {
     this.pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
     this.raycaster.setFromCamera(this.pointer, this.camera);
 
-    // 1. In Closed-Roof / City Mode, prioritize clicking Vung Tau city properties & the HQ building!
+    // 1. In Closed-Roof / City Mode, prioritize clicking Vung Tau city properties, Mega Land Plots & the HQ building!
     if (!this.cutawayMode) {
+      if (this.vungTau?.landPlotHitGroup) {
+        const plotHits = this.raycaster.intersectObjects(this.vungTau.landPlotHitGroup.children, true);
+        if (plotHits.length) {
+          let cur = plotHits[0].object;
+          while (cur && !cur.userData.landPlotId) cur = cur.parent;
+          if (cur?.userData.landPlotId) return { kind: 'landPlot', id: cur.userData.landPlotId };
+        }
+      }
       if (this.vungTau?.propertyHitGroup) {
         const propHits = this.raycaster.intersectObjects(this.vungTau.propertyHitGroup.children, true);
         if (propHits.length) {
@@ -1949,8 +2721,9 @@ export class OfficeWorld {
       return null;
     }
 
-    // 2. In Cutaway Mode: check Staff -> Furniture -> Nearby City Properties
-    const staffHits = this.raycaster.intersectObjects(this.staffGroup.children, true);
+    // 2. In Cutaway Mode: check visible Staff on activeFloor -> Furniture -> Outdoor Landscape -> Nearby City Properties/Plots
+    const visibleStaff = this.staffGroup.children.filter((c) => c.visible && c.userData.staffId);
+    const staffHits = this.raycaster.intersectObjects(visibleStaff, true);
     if (staffHits.length) {
       let cur = staffHits[0].object;
       while (cur && !cur.userData.staffId) cur = cur.parent;
@@ -1962,6 +2735,22 @@ export class OfficeWorld {
       let cur = furnHits[0].object;
       while (cur && !cur.userData.furnId) cur = cur.parent;
       if (cur?.userData.furnId) return { kind: 'furniture', id: cur.userData.furnId };
+    }
+
+    const landHits = this.raycaster.intersectObjects(this.landscapeGroup.children, true);
+    if (landHits.length) {
+      let cur = landHits[0].object;
+      while (cur && !cur.userData.landId) cur = cur.parent;
+      if (cur?.userData.landId) return { kind: 'landscape', id: cur.userData.landId };
+    }
+
+    if (this.vungTau?.landPlotHitGroup) {
+      const plotHits = this.raycaster.intersectObjects(this.vungTau.landPlotHitGroup.children, true);
+      if (plotHits.length) {
+        let cur = plotHits[0].object;
+        while (cur && !cur.userData.landPlotId) cur = cur.parent;
+        if (cur?.userData.landPlotId) return { kind: 'landPlot', id: cur.userData.landPlotId };
+      }
     }
 
     if (this.vungTau?.propertyHitGroup) {
@@ -1978,8 +2767,9 @@ export class OfficeWorld {
   syncPropertyPins(state) {
     if (!this.vungTau?.propertyAnchors) return;
     const showPins = this.camera.zoom < 0.72 && this.tool.mode === 'select';
-    const cw = this.container.clientWidth;
-    const ch = this.container.clientHeight;
+    const cw = this._viewW;
+    const ch = this._viewH;
+    const proj = this._projVec;
     const activeIds = new Set();
 
     if (showPins) {
@@ -1989,10 +2779,9 @@ export class OfficeWorld {
         const pdef = CITY_PROPERTIES[id];
         const anchor = this.vungTau.propertyAnchors.get(id);
         if (!pdef || !anchor) continue;
-        const p = new THREE.Vector3(anchor.x, anchor.y + (id === 'prop_tower' ? -1.4 : 0.45), anchor.z);
-        p.project(this.camera);
-        let sx = (p.x * 0.5 + 0.5) * cw;
-        let sy = (-p.y * 0.5 + 0.5) * ch;
+        proj.set(anchor.x, anchor.y + (id === 'prop_tower' ? -1.4 : 0.45), anchor.z).project(this.camera);
+        let sx = (proj.x * 0.5 + 0.5) * cw;
+        let sy = (-proj.y * 0.5 + 0.5) * ch;
         if (sx < -60 || sx > cw + 60 || sy < 56 || sy > ch - 96) continue;
         // Clamp gently within viewport safe margins so edge pins never clip under HUD, Event Pill, or off-screen!
         const topSafe = (state.activeEvent || (state.weather && state.weather !== 'sunny')) ? 114 : 96;
@@ -2025,21 +2814,80 @@ export class OfficeWorld {
           el.dataset.kind = kind;
           el.innerHTML = `<span class="pin-dot" style="background:${pdef.color}"></span><span>${label}</span>`;
         }
-        el.classList.toggle('selected', isSel);
-        el.style.transform = `translate(-50%, -100%) translate(${sx.toFixed(1)}px, ${sy.toFixed(1)}px)`;
+        if (el._sel !== isSel) {
+          el._sel = isSel;
+          el.classList.toggle('selected', isSel);
+        }
+        if (Math.abs((el._lx ?? -9999) - sx) > 0.4 || Math.abs((el._ly ?? -9999) - sy) > 0.4) {
+          el._lx = sx;
+          el._ly = sy;
+          el.style.transform = `translate(-50%, -100%) translate(${sx.toFixed(1)}px, ${sy.toFixed(1)}px)`;
+        }
+      }
+
+      // Render clickable floating pills above all 6 Mega Developable Land Plots!
+      const plots = state.landPlots || {};
+      for (const pid of LAND_PLOT_ORDER) {
+        const lp = LAND_PLOTS[pid];
+        const anchor = this.vungTau.landPlotAnchors?.get(pid);
+        if (!lp || !anchor) continue;
+        proj.set(anchor.x, anchor.y + 0.6, anchor.z).project(this.camera);
+        let sx = (proj.x * 0.5 + 0.5) * cw;
+        let sy = (-proj.y * 0.5 + 0.5) * ch;
+        if (sx < -60 || sx > cw + 60 || sy < 56 || sy > ch - 96) continue;
+        const topSafe = (state.activeEvent || state.activeCampaign || (state.weather && state.weather !== 'sunny')) ? 114 : 96;
+        sx = Math.max(115, Math.min(cw - 115, sx));
+        sy = Math.max(topSafe, Math.min(ch - 108, sy));
+
+        const keyId = `plot_${pid}`;
+        activeIds.add(keyId);
+        const stPlot = plots[pid];
+        const bp = stPlot?.blueprint ? lp.blueprints[stPlot.blueprint] : null;
+        const inc = bp && stPlot.level > 0 ? getLandPlotIncome(state, pid) : 0;
+        const label = bp && stPlot.level > 0
+          ? `${bp.short} Lv.${stPlot.level} · +$${inc.toLocaleString()}/d`
+          : `Lô đất ${lp.badge} · $${lp.landCost.toLocaleString()}`;
+        const kind = bp && stPlot.level > 0 ? 'owned' : 'sale';
+        const isSel = this.selectedPlotId === pid;
+
+        let el = this.propertyPinEls.get(keyId);
+        if (!el) {
+          el = document.createElement('button');
+          el.type = 'button';
+          el.className = 'city-pin';
+          el.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            if (this.cb.onSelect) this.cb.onSelect({ kind: 'landPlot', id: pid });
+          });
+          this.popupLayer.appendChild(el);
+          this.propertyPinEls.set(keyId, el);
+        }
+        if (el.dataset.txt !== label || el.dataset.kind !== kind) {
+          el.dataset.txt = label;
+          el.dataset.kind = kind;
+          el.innerHTML = `<span class="pin-dot" style="background:${lp.color}"></span><span>${label}</span>`;
+        }
+        if (el._sel !== isSel) {
+          el._sel = isSel;
+          el.classList.toggle('selected', isSel);
+        }
+        if (Math.abs((el._lx ?? -9999) - sx) > 0.4 || Math.abs((el._ly ?? -9999) - sy) > 0.4) {
+          el._lx = sx;
+          el._ly = sy;
+          el.style.transform = `translate(-50%, -100%) translate(${sx.toFixed(1)}px, ${sy.toFixed(1)}px)`;
+        }
       }
 
       // Render a crisp "Enter HQ" pin over Third's Studio when roof is closed!
       if (!this.cutawayMode) {
         const hqId = '__hq__';
-        const floors = Math.max(1, Math.min(3, state.hqFloors || 1));
-        const p = new THREE.Vector3(0, floors * EXT_WALL_H + 1.8, 0);
-        p.project(this.camera);
-        const sx = (p.x * 0.5 + 0.5) * cw;
-        const sy = (-p.y * 0.5 + 0.5) * ch;
+        const floors = Math.max(1, Math.min(5, state.hqFloors || 1));
+        proj.set(0, floors * EXT_WALL_H + 1.8, 0).project(this.camera);
+        const sx = (proj.x * 0.5 + 0.5) * cw;
+        const sy = (-proj.y * 0.5 + 0.5) * ch;
         if (sx > 40 && sx < cw - 40 && sy > 72 && sy < ch - 95) {
           activeIds.add(hqId);
-          const label = `${state.companyName || 'Third’s Studio'} · Tầng ${floors} · Vào trụ sở`;
+          const label = `${state.companyName || 'Third’s Studio'} · Tầng ${floors}/5 · Vào trụ sở`;
           let el = this.propertyPinEls.get(hqId);
           if (!el) {
             el = document.createElement('button');
@@ -2056,7 +2904,11 @@ export class OfficeWorld {
             el.dataset.txt = label;
             el.innerHTML = `<span class="pin-dot" style="background:#f97316"></span><span>${label}</span>`;
           }
-          el.style.transform = `translate(-50%, -100%) translate(${sx.toFixed(1)}px, ${sy.toFixed(1)}px)`;
+          if (Math.abs((el._lx ?? -9999) - sx) > 0.4 || Math.abs((el._ly ?? -9999) - sy) > 0.4) {
+            el._lx = sx;
+            el._ly = sy;
+            el.style.transform = `translate(-50%, -100%) translate(${sx.toFixed(1)}px, ${sy.toFixed(1)}px)`;
+          }
         }
       }
     }
@@ -2076,68 +2928,148 @@ export class OfficeWorld {
       const cell = this.getCellFromEvent(e);
       this.hoverCell = cell;
 
-      if (this.tool.mode === 'furniture') {
+      if (['furniture', 'move_furniture', 'landscape', 'move_landscape'].includes(this.tool.mode)) {
         this.hoverTileMesh.visible = false;
+        this.hideCursorTip();
         this.updateGhostAt(cell);
       } else if (this.tool.mode === 'room') {
-        if (this.isDraggingTool && this.dragStartCell && cell) {
-          this.updateRoomDragPreview(this.dragStartCell.x, this.dragStartCell.z, cell.x, cell.z);
+        if (this.tool.roomBrush && this.tool.roomBrush !== 'free') {
+          this.hoverTileMesh.visible = false;
+          if (cell) {
+            const rect = this.getStampRect(cell);
+            this.updateRoomDragPreview(rect.x0, rect.z0, rect.x1, rect.z1, e);
+          } else {
+            this.clearDragPreview();
+          }
+        } else if (this.isDraggingTool && this.dragStartCell && cell) {
+          this.hoverTileMesh.visible = false;
+          this.updateRoomDragPreview(this.dragStartCell.x, this.dragStartCell.z, cell.x, cell.z, e);
         } else if (cell) {
           const wp = gridToWorld(cell.x, cell.z);
-          this.hoverTileMesh.position.set(wp.x, 0.04, wp.z);
-          this.hoverTileMesh.material.color.set('#3b82f6');
+          const col = ROOMS[this.tool.roomType]?.badgeColor || '#3b82f6';
+          this.hoverTileMesh.position.set(wp.x, this.getActiveBaseY() + 0.10, wp.z);
+          this.hoverTileMesh.material.map = this.tileHoverTex;
+          this.hoverTileMesh.material.color.set(col);
+          this.hoverTileMesh.material.needsUpdate = true;
           this.hoverTileMesh.visible = true;
+          this.hideCursorTip();
         } else {
           this.hoverTileMesh.visible = false;
+          this.hideCursorTip();
         }
-      } else if (this.tool.mode === 'demolish') {
-        if (cell) {
+      } else if (this.tool.mode === 'erase_room' || this.tool.mode === 'demolish') {
+        if (this.isDraggingTool && this.dragStartCell && cell) {
+          this.hoverTileMesh.visible = false;
+          this.updateEraseDragPreview(this.dragStartCell.x, this.dragStartCell.z, cell.x, cell.z, e);
+        } else if (cell) {
           const wp = gridToWorld(cell.x, cell.z);
-          this.hoverTileMesh.position.set(wp.x, 0.05, wp.z);
+          this.hoverTileMesh.position.set(wp.x, this.getActiveBaseY() + 0.10, wp.z);
+          this.hoverTileMesh.material.map = this.tileEraseTex;
           this.hoverTileMesh.material.color.set('#ef4444');
+          this.hoverTileMesh.material.needsUpdate = true;
           this.hoverTileMesh.visible = true;
+          this.hideCursorTip();
         } else {
           this.hoverTileMesh.visible = false;
+          this.hideCursorTip();
         }
       } else if (this.tool.mode === 'goto') {
-        if (cell && this.lastState?.grid[tileIndex(cell.x, cell.z)]) {
+        this.hideCursorTip();
+        if (cell && getRoomAt(this.lastState, cell.x, cell.z)) {
           const wp = gridToWorld(cell.x, cell.z);
-          this.hoverTileMesh.position.set(wp.x, 0.05, wp.z);
+          this.hoverTileMesh.position.set(wp.x, this.getActiveBaseY() + 0.10, wp.z);
+          this.hoverTileMesh.material.map = this.tileHoverTex;
           this.hoverTileMesh.material.color.set('#16a34a');
+          this.hoverTileMesh.material.needsUpdate = true;
           this.hoverTileMesh.visible = true;
         } else {
           this.hoverTileMesh.visible = false;
         }
       } else {
         this.hoverTileMesh.visible = false;
+        this.hideCursorTip();
       }
     });
 
     dom.addEventListener('pointerdown', (e) => {
+      if (e.button === 2) {
+        this.rightDownPos = { x: e.clientX, y: e.clientY };
+        return;
+      }
       if (e.button !== 0) return;
       this.pointerDownPos = { x: e.clientX, y: e.clientY };
 
-      if (this.tool.mode === 'room') {
+      if (this.tool.mode === 'room' && (!this.tool.roomBrush || this.tool.roomBrush === 'free')) {
         const cell = this.getCellFromEvent(e);
         if (cell) {
           this.isDraggingTool = true;
           this.dragStartCell = cell;
           this.controls.enabled = false;
-          this.updateRoomDragPreview(cell.x, cell.z, cell.x, cell.z);
+          document.body.classList.add('is-dragging-build');
+          this.updateRoomDragPreview(cell.x, cell.z, cell.x, cell.z, e);
+        }
+      } else if (this.tool.mode === 'erase_room' || this.tool.mode === 'demolish') {
+        const cell = this.getCellFromEvent(e);
+        if (cell) {
+          this.isDraggingTool = true;
+          this.dragStartCell = cell;
+          this.controls.enabled = false;
+          document.body.classList.add('is-dragging-build');
+          this.updateEraseDragPreview(cell.x, cell.z, cell.x, cell.z, e);
         }
       }
     });
 
     window.addEventListener('pointerup', (e) => {
+      // Quick right-click (<6px drag) rotates furniture OR 4x3 room stamp!
+      if (e.button === 2 && this.rightDownPos) {
+        const rmoved = Math.hypot(e.clientX - this.rightDownPos.x, e.clientY - this.rightDownPos.y);
+        this.rightDownPos = null;
+        if (rmoved < 6 && (
+          this.tool.mode === 'furniture'
+          || this.tool.mode === 'move_furniture'
+          || this.tool.mode === 'landscape'
+          || this.tool.mode === 'move_landscape'
+          || (this.tool.mode === 'room' && this.tool.roomBrush && this.tool.roomBrush !== 'free')
+        )) {
+          this.rotateTool();
+          if (this.cb.onToolRotated) this.cb.onToolRotated(this.tool);
+          return;
+        }
+      }
+
       if (this.isDraggingTool && this.tool.mode === 'room') {
         this.controls.enabled = true;
         this.isDraggingTool = false;
+        document.body.classList.remove('is-dragging-build');
         const endCell = this.getCellFromEvent(e) || this.hoverCell || this.dragStartCell;
         this.clearDragPreview();
         if (this.dragStartCell && endCell && this.cb.onRoomPaint) {
           this.cb.onRoomPaint(this.dragStartCell.x, this.dragStartCell.z, endCell.x, endCell.z, this.tool.roomType);
         }
         this.dragStartCell = null;
+        return;
+      }
+
+      if (this.isDraggingTool && (this.tool.mode === 'erase_room' || this.tool.mode === 'demolish')) {
+        this.controls.enabled = true;
+        this.isDraggingTool = false;
+        document.body.classList.remove('is-dragging-build');
+        const startCell = this.dragStartCell;
+        const endCell = this.getCellFromEvent(e) || this.hoverCell || startCell;
+        this.clearDragPreview();
+        this.dragStartCell = null;
+        if (!startCell || !endCell) return;
+
+        const isSingleClick = startCell.x === endCell.x && startCell.z === endCell.z;
+        if (this.tool.mode === 'demolish' && isSingleClick && this.cb.onDemolish) {
+          const hit = this.pickEntityFromEvent(e);
+          const furn = hit?.kind === 'furniture' ? { id: hit.id } : findFurnitureAt(this.lastState, startCell.x, startCell.z);
+          const land = hit?.kind === 'landscape' ? { id: hit.id } : findLandscapeAt(this.lastState, startCell.x, startCell.z);
+          this.cb.onDemolish(startCell, furn?.id || null, land?.id || null);
+        } else if (this.cb.onEraseRoomRect) {
+          this.cb.onEraseRoomRect(startCell.x, startCell.z, endCell.x, endCell.z);
+        }
         return;
       }
 
@@ -2148,33 +3080,77 @@ export class OfficeWorld {
 
       const cell = this.getCellFromEvent(e);
 
-      if (this.tool.mode === 'furniture' && cell && this.cb.onPlaceFurniture) {
+      if (this.tool.mode === 'room' && this.tool.roomBrush && this.tool.roomBrush !== 'free' && cell && this.cb.onRoomPaint) {
+        const rect = this.getStampRect(cell);
+        this.cb.onRoomPaint(rect.x0, rect.z0, rect.x1, rect.z1, this.tool.roomType);
+        this.updateRoomDragPreview(rect.x0, rect.z0, rect.x1, rect.z1, e);
+      } else if (this.tool.mode === 'furniture' && cell && this.cb.onPlaceFurniture) {
         this.cb.onPlaceFurniture(this.tool.furnType, cell.x, cell.z, this.tool.rot);
+      } else if (this.tool.mode === 'move_furniture' && cell && this.cb.onMoveFurniture) {
+        this.cb.onMoveFurniture(this.tool.furnId, cell.x, cell.z, this.tool.rot);
+      } else if (this.tool.mode === 'landscape' && cell && this.cb.onPlaceLandscape) {
+        this.cb.onPlaceLandscape(this.tool.landType, cell.x, cell.z, this.tool.rot);
+      } else if (this.tool.mode === 'move_landscape' && cell && this.cb.onMoveLandscape) {
+        this.cb.onMoveLandscape(this.tool.landId, cell.x, cell.z, this.tool.rot);
       } else if (this.tool.mode === 'goto' && cell && this.cb.onCommandGoTo) {
         this.cb.onCommandGoTo(this.tool.staffId, cell.x, cell.z);
-      } else if (this.tool.mode === 'demolish' && cell && this.cb.onDemolish) {
-        const hit = this.pickEntityFromEvent(e);
-        const furn = hit?.kind === 'furniture' ? { id: hit.id } : findFurnitureAt(this.lastState, cell.x, cell.z);
-        this.cb.onDemolish(cell, furn?.id || null);
       } else if (this.tool.mode === 'select' && this.cb.onSelect) {
         const hit = this.pickEntityFromEvent(e);
         this.cb.onSelect(hit, cell);
       }
     });
 
+    // Track WASD / Arrow keys for smooth free camera panning
+    window.addEventListener('keydown', (e) => {
+      if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+      const k = e.key.toLowerCase();
+      if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) {
+        this._keysDown.add(k);
+      }
+    });
+    window.addEventListener('keyup', (e) => {
+      this._keysDown.delete(e.key.toLowerCase());
+    });
+    window.addEventListener('blur', () => this._keysDown.clear());
+
     window.addEventListener('resize', () => this.resize());
   }
 
   resize() {
-    const w = this.container.clientWidth;
-    const h = Math.max(1, this.container.clientHeight);
-    const aspect = w / h;
+    this._viewW = Math.max(1, this.container.clientWidth);
+    this._viewH = Math.max(1, this.container.clientHeight);
+    const aspect = this._viewW / this._viewH;
     this.camera.left = (-this.frustum * aspect) / 2;
     this.camera.right = (this.frustum * aspect) / 2;
     this.camera.top = this.frustum / 2;
     this.camera.bottom = -this.frustum / 2;
     this.camera.updateProjectionMatrix();
-    this.renderer.setSize(w, h);
+    this.renderer.setSize(this._viewW, this._viewH);
+  }
+
+  updateKeyboardPan(dt) {
+    if (this.ceoRoam?.active) return;
+    if (!this._keysDown.size) return;
+    let mx = 0; let mz = 0;
+    if (this._keysDown.has('w') || this._keysDown.has('arrowup')) mz += 1;
+    if (this._keysDown.has('s') || this._keysDown.has('arrowdown')) mz -= 1;
+    if (this._keysDown.has('d') || this._keysDown.has('arrowright')) mx += 1;
+    if (this._keysDown.has('a') || this._keysDown.has('arrowleft')) mx -= 1;
+    if (!mx && !mz) return;
+
+    this.camera.getWorldDirection(this._panFwd);
+    this._panFwd.y = 0;
+    if (this._panFwd.lengthSq() < 1e-5) this._panFwd.set(0, 0, -1);
+    this._panFwd.normalize();
+    this._panRight.crossVectors(this._panFwd, THREE.Object3D.DEFAULT_UP).normalize();
+
+    const speed = (22 / Math.max(0.25, this.camera.zoom)) * dt;
+    const dx = (this._panRight.x * mx + this._panFwd.x * mz) * speed;
+    const dz = (this._panRight.z * mx + this._panFwd.z * mz) * speed;
+    this.controls.target.x += dx;
+    this.controls.target.z += dz;
+    this.camera.position.x += dx;
+    this.camera.position.z += dz;
   }
 
   render(state, dt, timeSec) {
@@ -2184,13 +3160,29 @@ export class OfficeWorld {
     } else if (state.dirtyCity && this.vungTau) {
       this.vungTau.syncOwnedProperties(state);
       if (this.heatmapMode) this.vungTau.setHeatmapMode(true, state);
+      this.requestShadowUpdate();
       state.dirtyCity = false;
     }
+    this.updateKeyboardPan(dt);
     this.controls.update();
+
+    // Softly keep camera target inside expanded Vung Tau playable district
+    const tx = Math.max(-128, Math.min(128, this.controls.target.x));
+    const tz = Math.max(-128, Math.min(128, this.controls.target.z));
+    const ty = Math.max(0, Math.min(22, this.controls.target.y));
+    if (tx !== this.controls.target.x || tz !== this.controls.target.z || ty !== this.controls.target.y) {
+      this.camera.position.x += tx - this.controls.target.x;
+      this.camera.position.z += tz - this.controls.target.z;
+      this.camera.position.y += ty - this.controls.target.y;
+      this.controls.target.set(tx, ty, tz);
+    }
+
+    this.syncCutawayAngleFromCamera();
     this.updateAutoRoofByZoom();
     this.heatmapGroup.visible = this.heatmapMode && this.cutawayMode;
     this.syncStaff(state, dt, timeSec);
     this.syncPropertyPins(state);
+    if (this.ceoRoam) this.ceoRoam.update(state, this, dt, timeSec);
     if (this.vungTau) this.vungTau.update(dt, timeSec, state.speed);
     if (this.waterMat) animateWaterMaterial(this.waterMat, dt, 0.025, 0.018);
     if (this.vfx) this.vfx.update(dt);
@@ -2208,6 +3200,31 @@ export class OfficeWorld {
       if (palm.group.userData.crown) {
         palm.group.userData.crown.rotation.z = Math.sin(timeSec * 1.3 + palm.phase) * 0.04;
       }
+    }
+    for (const sw of this.landSwayCrowns) {
+      sw.crown.rotation.z = Math.sin(timeSec * 1.45 + sw.phase) * 0.055;
+    }
+    for (const sp of this.landSpinParts) {
+      sp.rotation.y = timeSec * 1.1;
+    }
+
+    // Drain sky fireworks queue over Bai Sau & Third's Studio during Campaigns / Product Launches!
+    if ((state.fireworksQueue || 0) > 0 && this.vfx) {
+      this._fireworkTimer = (this._fireworkTimer || 0) - dt;
+      if (this._fireworkTimer <= 0) {
+        this._fireworkTimer = 0.36;
+        state.fireworksQueue -= 1;
+        const fx = (Math.random() - 0.5) * 84;
+        const fy = 15 + Math.random() * 14;
+        const fz = -12 + Math.random() * 58;
+        this.vfx.burstFirework(fx, fy, fz, 36);
+      }
+    }
+
+    // Smart 30Hz shadow-map refresh (halves shadow GPU cost while keeping camera/motion at 60-144 FPS!)
+    if (this.renderer.shadowMap.enabled) {
+      this._shadowFrame = (this._shadowFrame + 1) & 1;
+      if (this._shadowFrame === 0) this.renderer.shadowMap.needsUpdate = true;
     }
     this.renderer.render(this.scene, this.camera);
   }

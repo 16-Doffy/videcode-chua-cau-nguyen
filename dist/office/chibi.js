@@ -213,7 +213,6 @@ function addHair(headGroup, style, hairMat, accentMat, isVisitor = false) {
   );
   cap.position.y = 0.015;
   cap.rotation.x = -0.18;
-  cap.castShadow = true;
   headGroup.add(cap);
 
   // Back hair cover so head looks full from all angles
@@ -222,7 +221,6 @@ function addHair(headGroup, style, hairMat, accentMat, isVisitor = false) {
     hairMat,
   );
   back.position.set(0, -0.01, -0.02);
-  back.castShadow = true;
   headGroup.add(back);
 
   if (style === 'ceo_slick') {
@@ -244,7 +242,6 @@ function addHair(headGroup, style, hairMat, accentMat, isVisitor = false) {
     for (const sx of [-0.22, 0.22]) {
       const side = new THREE.Mesh(new THREE.CapsuleGeometry(0.075, 0.18, 6, 10), hairMat);
       side.position.set(sx, -0.05, 0.04);
-      side.castShadow = true;
       headGroup.add(side);
     }
     const fringe = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.09, 0.1), hairMat);
@@ -257,7 +254,6 @@ function addHair(headGroup, style, hairMat, accentMat, isVisitor = false) {
     const tail = new THREE.Mesh(new THREE.CapsuleGeometry(0.075, 0.22, 6, 10), hairMat);
     tail.position.set(0, -0.02, -0.34);
     tail.rotation.x = 0.45;
-    tail.castShadow = true;
     headGroup.add(tail);
     const fringe = new THREE.Mesh(new THREE.SphereGeometry(0.12, 12, 10), hairMat);
     fringe.scale.set(1.8, 0.55, 0.8);
@@ -266,13 +262,11 @@ function addHair(headGroup, style, hairMat, accentMat, isVisitor = false) {
   } else if (style === 'bun_artist') {
     const bun = new THREE.Mesh(new THREE.SphereGeometry(0.11, 14, 12), hairMat);
     bun.position.set(0, 0.28, -0.08);
-    bun.castShadow = true;
     headGroup.add(bun);
     // Stylish beret tilted on side
     const beret = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.21, 0.07, 16), accentMat);
     beret.position.set(-0.07, 0.25, 0.02);
     beret.rotation.z = 0.22;
-    beret.castShadow = true;
     headGroup.add(beret);
   } else {
     // side_part
@@ -288,7 +282,6 @@ function addHair(headGroup, style, hairMat, accentMat, isVisitor = false) {
     const strawMat = new THREE.MeshStandardMaterial({ color: '#e9c88b', roughness: 0.82 });
     const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.37, 0.39, 0.03, 20), strawMat);
     brim.position.set(0, 0.22, 0);
-    brim.castShadow = true;
     headGroup.add(brim);
     const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.23, 0.14, 16), strawMat);
     crown.position.set(0, 0.29, 0);
@@ -394,12 +387,10 @@ export function createChibiCharacter({ id = 'c1', name = 'Chibi', role = 'dev', 
     hip.position.set(sx, 0.32, 0);
     const leg = new THREE.Mesh(new THREE.CapsuleGeometry(0.062, 0.14, 6, 10), pantsMat);
     leg.position.y = -0.12;
-    leg.castShadow = true;
     hip.add(leg);
     const shoe = new THREE.Mesh(new THREE.SphereGeometry(0.072, 10, 8), shoeMat);
     shoe.scale.set(0.95, 0.62, 1.35);
     shoe.position.set(0, -0.25, 0.025);
-    shoe.castShadow = true;
     hip.add(shoe);
     rig.add(hip);
     return hip;
@@ -453,11 +444,9 @@ export function createChibiCharacter({ id = 'c1', name = 'Chibi', role = 'dev', 
     sh.position.set(sx, 0.32, 0);
     const sleeve = new THREE.Mesh(new THREE.CapsuleGeometry(0.052, 0.14, 6, 10), outfitMat);
     sleeve.position.y = -0.09;
-    sleeve.castShadow = true;
     sh.add(sleeve);
     const hand = new THREE.Mesh(new THREE.SphereGeometry(0.054, 10, 8), skinMat);
     hand.position.y = -0.20;
-    hand.castShadow = true;
     sh.add(hand);
     torso.add(sh);
     return sh;

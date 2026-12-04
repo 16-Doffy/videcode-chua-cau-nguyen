@@ -156,6 +156,32 @@ export class VfxManager {
     }
   }
 
+  burstFirework(x, y, z, count = 42) {
+    const palette = ['#f43f5e', '#facc15', '#38bdf8', '#a855f7', '#22c55e', '#fb923c'];
+    const c1 = palette[Math.floor(Math.random() * palette.length)];
+    const c2 = palette[Math.floor(Math.random() * palette.length)];
+    for (let i = 0; i < count; i++) {
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.acos(2 * Math.random() - 1);
+      const spd = 5.5 + Math.random() * 6.5;
+      this._spawn({
+        shape: i % 3 === 0 ? 'puff' : 'box',
+        color: i % 2 === 0 ? c1 : c2,
+        x,
+        y,
+        z,
+        vx: Math.sin(phi) * Math.cos(theta) * spd,
+        vy: Math.cos(phi) * spd + 1.8,
+        vz: Math.sin(phi) * Math.sin(theta) * spd,
+        gravity: -4.8,
+        scale0: 2.2 + Math.random() * 1.2,
+        scale1: 0.2,
+        opacity: 1,
+        life: 1.35 + Math.random() * 0.75,
+      });
+    }
+  }
+
   update(dt) {
     for (let i = 0; i < this.pool.length; i++) {
       const p = this.pool[i];

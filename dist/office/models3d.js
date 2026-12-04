@@ -681,6 +681,147 @@ export function createFurnitureMesh(type) {
       break;
     }
 
+    case 'podcast_studio': {
+      // 2x1 Creator Podcast & Livestream desk with ring light, dual boom mics & acoustic foam
+      addBox(g, 2.35, 0.08, 0.95, walnutMat(), 0, 0.74, -0.06);
+      for (const lx of [-1.05, 1.05]) addBox(g, 0.08, 0.74, 0.82, darkMetalMat(), lx, 0.37, -0.06);
+      const ringMat = new THREE.MeshStandardMaterial({ color: '#ffffff', emissive: '#e0f2fe', emissiveIntensity: 1.4, roughness: 0.2 });
+      emissives.push(ringMat);
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.03, 10, 22), ringMat);
+      ring.position.set(0, 1.38, -0.34);
+      g.add(ring);
+      addBox(g, 0.04, 0.42, 0.04, darkMetalMat(), 0, 0.98, -0.34);
+      // Dual podcast condenser mics on boom arms
+      for (const mx of [-0.55, 0.55]) {
+        addBox(g, 0.03, 0.36, 0.03, darkMetalMat(), mx, 0.96, -0.12);
+        const mic = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.16, 10), silverMat());
+        mic.position.set(mx, 1.15, -0.04);
+        g.add(mic);
+      }
+      addBox(g, 0.65, 0.08, 0.32, darkMetalMat(), 0, 0.80, -0.05);
+      const c1 = cloneGlb('chairDesk', 0.92, [-0.5, 0, 0.46], Math.PI);
+      const c2 = cloneGlb('chairDesk', 0.92, [0.5, 0, 0.46], Math.PI);
+      if (c1) g.add(c1);
+      if (c2) g.add(c2);
+      break;
+    }
+
+    case 'vr_pod': {
+      // 2x1 Futuristic VR / AI Experimentation Pod with glowing cyan floor ring & dual towers
+      addBox(g, 2.55, 0.12, 1.25, darkMetalMat(), 0, 0.06, 0);
+      const neonMat = new THREE.MeshStandardMaterial({ color: '#38bdf8', emissive: '#0ea5e9', emissiveIntensity: 1.4, roughness: 0.2 });
+      emissives.push(neonMat);
+      leds.push({ mat: neonMat, phase: 1.2 });
+      addBox(g, 2.42, 0.04, 1.14, neonMat, 0, 0.13, 0);
+      for (const sx of [-1.08, 1.08]) {
+        addBox(g, 0.22, 1.65, 0.28, darkMetalMat(), sx, 0.88, -0.36);
+        addBox(g, 0.06, 1.32, 0.06, neonMat, sx, 0.88, -0.20);
+      }
+      addBox(g, 2.38, 0.12, 0.34, darkMetalMat(), 0, 1.68, -0.36);
+      addBox(g, 1.4, 0.72, 0.05, screenMat, 0, 1.12, -0.44);
+      const vrChair = cloneGlb('loungeDesignChair', 0.85, [0, 0.12, 0.12], Math.PI);
+      if (vrChair) g.add(vrChair);
+      break;
+    }
+
+    case 'printer_hub': {
+      // 1x1 Industrial 3D Printer & Prototype Station
+      addBox(g, 0.96, 0.68, 0.86, creamMat(), 0, 0.34, 0);
+      addBox(g, 0.84, 0.78, 0.74, darkMetalMat(), 0, 1.07, 0);
+      addBox(g, 0.72, 0.62, 0.68, glassMat(), 0, 1.07, 0.04);
+      const laserMat = new THREE.MeshStandardMaterial({ color: '#f97316', emissive: '#f97316', emissiveIntensity: 1.5 });
+      leds.push({ mat: laserMat, phase: 2.4 });
+      addBox(g, 0.26, 0.24, 0.26, laserMat, 0, 0.88, 0);
+      break;
+    }
+
+    case 'arcade_cabinet': {
+      // 1x1 Retro Neon Arcade Machine
+      const cabMat = mat('arcadeBlue', () => new THREE.MeshStandardMaterial({ color: '#4f46e5', roughness: 0.42 }));
+      addBox(g, 0.78, 1.72, 0.74, cabMat, 0, 0.86, -0.05);
+      addBox(g, 0.68, 0.44, 0.05, screenMat, 0, 1.18, 0.31);
+      const marqueeMat = new THREE.MeshStandardMaterial({ color: '#f43f5e', emissive: '#ec4899', emissiveIntensity: 1.3 });
+      emissives.push(marqueeMat);
+      addBox(g, 0.72, 0.20, 0.08, marqueeMat, 0, 1.62, 0.34);
+      addBox(g, 0.74, 0.12, 0.32, darkMetalMat(), 0, 0.86, 0.38);
+      break;
+    }
+
+    case 'pingpong_table': {
+      // 2x1 Vivid Cobalt Table Tennis Table with white court lines & center net!
+      const ttMat = mat('pingpong', () => new THREE.MeshStandardMaterial({ color: '#1d4ed8', roughness: 0.48 }));
+      addBox(g, 2.42, 0.07, 1.24, ttMat, 0, 0.76, 0);
+      addBox(g, 2.38, 0.012, 0.04, creamMat(), 0, 0.80, 0);
+      addBox(g, 0.04, 0.18, 1.28, creamMat(), 0, 0.88, 0);
+      for (const [lx, lz] of [[-0.9, -0.45], [0.9, -0.45], [-0.9, 0.45], [0.9, 0.45]]) {
+        addBox(g, 0.07, 0.74, 0.07, darkMetalMat(), lx, 0.37, lz);
+      }
+      break;
+    }
+
+    case 'nap_pod': {
+      // 2x1 Futuristic White & Sky-Blue Silicon Valley Nap Pod
+      addBox(g, 2.25, 0.22, 1.02, creamMat(), 0, 0.11, 0);
+      const shell = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.54, 0.54, 2.15, 16, 1, false, 0, Math.PI),
+        creamMat(),
+      );
+      shell.rotation.z = Math.PI / 2;
+      shell.position.set(0, 0.22, -0.02);
+      g.add(shell);
+      const cushionMat = mat('napCushion', () => new THREE.MeshStandardMaterial({ color: '#38bdf8', roughness: 0.75 }));
+      addBox(g, 1.92, 0.18, 0.82, cushionMat, 0, 0.28, 0.05);
+      addBox(g, 0.36, 0.14, 0.62, creamMat(), -0.72, 0.40, 0.05);
+      break;
+    }
+
+    case 'mini_bar': {
+      // 2x1 Warm Cocktail & Boba Bar Counter with overhead neon shelf
+      addBox(g, 2.36, 0.96, 0.72, walnutMat(), 0, 0.48, 0.08);
+      addBox(g, 2.46, 0.08, 0.84, creamMat(), 0, 0.98, 0.08);
+      const neonAmber = new THREE.MeshStandardMaterial({ color: '#fde047', emissive: '#f59e0b', emissiveIntensity: 1.2 });
+      emissives.push(neonAmber);
+      addBox(g, 2.2, 0.06, 0.06, neonAmber, 0, 0.14, 0.46);
+      for (const sx of [-0.72, 0, 0.72]) {
+        const stool = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.16, 0.64, 10), darkMetalMat());
+        stool.position.set(sx, 0.32, 0.58);
+        g.add(stool);
+      }
+      const bottleCols = ['#ef4444', '#22c55e', '#f59e0b', '#38bdf8', '#ec4899'];
+      bottleCols.forEach((c, idx) => {
+        const b = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.05, 0.06, 0.28, 8),
+          new THREE.MeshStandardMaterial({ color: c, roughness: 0.25 }),
+        );
+        b.position.set(-0.75 + idx * 0.38, 1.15, -0.05);
+        g.add(b);
+      });
+      break;
+    }
+
+    case 'aquarium_wall': {
+      // 2x1 Glowing Coral Reef Aquarium Wall!
+      addBox(g, 2.48, 0.56, 0.72, walnutMat(), 0, 0.28, 0);
+      const tankWaterMat = new THREE.MeshStandardMaterial({
+        color: '#06b6d4', emissive: '#0891b2', emissiveIntensity: 0.75, transparent: true, opacity: 0.82, roughness: 0.12,
+      });
+      emissives.push(tankWaterMat);
+      addBox(g, 2.34, 1.08, 0.60, tankWaterMat, 0, 1.10, 0);
+      addBox(g, 2.48, 0.12, 0.72, darkMetalMat(), 0, 1.68, 0);
+      // Bright coral & tropical fish accents inside tank
+      const fishCols = ['#f97316', '#facc15', '#ec4899', '#fb7185'];
+      fishCols.forEach((c, idx) => {
+        const fish = new THREE.Mesh(
+          new THREE.SphereGeometry(0.09, 8, 6),
+          new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 0.45 }),
+        );
+        fish.scale.set(1.5, 0.9, 0.6);
+        fish.position.set(-0.72 + idx * 0.48, 0.95 + (idx % 2) * 0.28, 0.05);
+        g.add(fish);
+      });
+      break;
+    }
+
     default: {
       addBox(g, 0.8, 0.8, 0.8, oakMat(), 0, 0.4, 0);
     }
@@ -690,4 +831,301 @@ export function createFurnitureMesh(type) {
   g.userData.emissiveMats = emissives;
   return g;
 }
+
+// --- 18 Outdoor Campus Landscaping 3D Builders (placeable anywhere on 32x32 grass!) ---
+
+export function createLandscapeMesh(type) {
+  const g = new THREE.Group();
+  const stoneMat = mat('landStone', () => new THREE.MeshStandardMaterial({ color: '#e7e2d8', roughness: 0.82 }));
+  const grassDark = mat('landLeafDark', () => new THREE.MeshStandardMaterial({ color: '#15803d', roughness: 0.84, flatShading: true }));
+  const grassBright = mat('landLeafBright', () => new THREE.MeshStandardMaterial({ color: '#22c55e', roughness: 0.82, flatShading: true }));
+  const trunkMat = mat('landTrunk', () => new THREE.MeshStandardMaterial({ color: '#7c5534', roughness: 0.88 }));
+  const waterPoolMat = mat('landWater', () => new THREE.MeshStandardMaterial({
+    color: '#22d3ee', emissive: '#0891b2', emissiveIntensity: 0.25, roughness: 0.14, metalness: 0.15,
+  }));
+
+  switch (type) {
+    case 'land_palm': {
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.18, 2.8, 7), trunkMat);
+      trunk.position.set(0, 1.4, 0);
+      trunk.rotation.z = 0.08;
+      trunk.castShadow = true;
+      g.add(trunk);
+      const crown = new THREE.Group();
+      crown.position.set(0.22, 2.75, 0);
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        const frond = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.08, 1.25), i % 2 ? grassBright : grassDark);
+        frond.position.set(Math.sin(a) * 0.55, -0.06, Math.cos(a) * 0.55);
+        frond.rotation.y = a;
+        frond.rotation.x = 0.36;
+        crown.add(frond);
+      }
+      g.add(crown);
+      g.userData.swayCrown = crown;
+      break;
+    }
+
+    case 'land_sakura': {
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.22, 1.5, 7), trunkMat);
+      trunk.position.y = 0.75;
+      trunk.castShadow = true;
+      g.add(trunk);
+      const pink1 = mat('sakura1', () => new THREE.MeshStandardMaterial({ color: '#f9a8d4', roughness: 0.78, flatShading: true }));
+      const pink2 = mat('sakura2', () => new THREE.MeshStandardMaterial({ color: '#f472b6', roughness: 0.78, flatShading: true }));
+      for (const [cx, cy, cz, r, m] of [[0, 2.05, 0, 0.85, pink1], [-0.45, 1.75, 0.25, 0.58, pink2], [0.46, 1.82, -0.22, 0.62, pink1]]) {
+        const puff = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 1), m);
+        puff.position.set(cx, cy, cz);
+        g.add(puff);
+      }
+      break;
+    }
+
+    case 'land_pine': {
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.22, 1.4, 7), trunkMat);
+      trunk.position.y = 0.7;
+      trunk.castShadow = true;
+      g.add(trunk);
+      for (const [cx, cy, cz, r] of [[0, 1.95, 0, 0.82], [-0.42, 1.55, 0.28, 0.56], [0.42, 1.62, -0.24, 0.58]]) {
+        const c = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 1), grassBright);
+        c.position.set(cx, cy, cz);
+        g.add(c);
+      }
+      const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.28, 0), stoneMat);
+      rock.position.set(0.45, 0.16, 0.38);
+      rock.scale.set(1.3, 0.7, 1.0);
+      g.add(rock);
+      break;
+    }
+
+    case 'land_flowerbed': {
+      addBox(g, 2.85, 0.28, 1.15, stoneMat, 0, 0.14, 0);
+      addBox(g, 2.62, 0.12, 0.94, grassDark, 0, 0.28, 0);
+      const flCols = ['#f43f5e', '#facc15', '#ec4899', '#a855f7', '#fb923c', '#38bdf8'];
+      for (let i = 0; i < 12; i++) {
+        const fx = -1.08 + (i % 6) * 0.43;
+        const fz = i < 6 ? -0.22 : 0.22;
+        const fl = new THREE.Mesh(
+          new THREE.DodecahedronGeometry(0.16, 0),
+          new THREE.MeshStandardMaterial({ color: flCols[i % flCols.length], roughness: 0.65 }),
+        );
+        fl.position.set(fx, 0.42, fz);
+        g.add(fl);
+      }
+      break;
+    }
+
+    case 'land_hedge': {
+      addBox(g, 1.52, 0.22, 0.62, stoneMat, 0, 0.11, 0);
+      addBox(g, 1.46, 0.62, 0.56, grassDark, 0, 0.52, 0);
+      break;
+    }
+
+    case 'land_pool': {
+      // 3x2 Resort Swimming Pool + Loungers + Beach Umbrella!
+      addBox(g, 4.55, 0.18, 2.95, stoneMat, 0, 0.09, 0);
+      addBox(g, 3.65, 0.16, 2.15, waterPoolMat, -0.22, 0.12, 0);
+      // Twin crisp white sun loungers on right deck
+      for (const lz of [-0.58, 0.58]) {
+        addBox(g, 0.72, 0.14, 0.46, oakMat(), 1.85, 0.24, lz);
+        addBox(g, 0.62, 0.07, 0.38, creamMat(), 1.85, 0.34, lz);
+      }
+      // Corner turquoise beach umbrella
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.9, 6), darkMetalMat());
+      pole.position.set(1.85, 1.05, 0);
+      g.add(pole);
+      const umb = new THREE.Mesh(new THREE.ConeGeometry(0.95, 0.36, 8), new THREE.MeshStandardMaterial({ color: '#0d9488', roughness: 0.6 }));
+      umb.position.set(1.85, 2.02, 0);
+      g.add(umb);
+      break;
+    }
+
+    case 'land_koi': {
+      // 2x2 Zen Koi Pond with Red Arched Japanese Bridge & Orange Koi Fish!
+      const rim = new THREE.Mesh(new THREE.CylinderGeometry(1.48, 1.56, 0.22, 16), stoneMat);
+      rim.position.y = 0.11;
+      g.add(rim);
+      const pond = new THREE.Mesh(new THREE.CylinderGeometry(1.26, 1.26, 0.16, 16), waterPoolMat);
+      pond.position.y = 0.16;
+      g.add(pond);
+      const redWood = mat('koiBridge', () => new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.55 }));
+      addBox(g, 2.45, 0.12, 0.72, redWood, 0, 0.38, 0);
+      for (const rz of [-0.34, 0.34]) addBox(g, 2.42, 0.28, 0.06, redWood, 0, 0.54, rz);
+      for (const [kx, kz] of [[-0.55, -0.62], [0.48, 0.66], [-0.22, 0.72]]) {
+        const koi = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 6), new THREE.MeshStandardMaterial({ color: '#f97316', emissive: '#ea580c', emissiveIntensity: 0.3 }));
+        koi.scale.set(1.8, 0.7, 0.8);
+        koi.position.set(kx, 0.24, kz);
+        g.add(koi);
+      }
+      break;
+    }
+
+    case 'land_fountain': {
+      // 2x2 Illuminated Architectural 2-Tier Fountain
+      const basin = new THREE.Mesh(new THREE.CylinderGeometry(1.45, 1.52, 0.34, 16), stoneMat);
+      basin.position.y = 0.17;
+      g.add(basin);
+      const water = new THREE.Mesh(new THREE.CylinderGeometry(1.25, 1.25, 0.18, 16), waterPoolMat);
+      water.position.y = 0.28;
+      g.add(water);
+      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.34, 1.25, 12), stoneMat);
+      col.position.y = 0.78;
+      g.add(col);
+      const dish = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.35, 0.18, 12), stoneMat);
+      dish.position.y = 1.15;
+      g.add(dish);
+      const jet = new THREE.Mesh(new THREE.SphereGeometry(0.28, 10, 8), new THREE.MeshStandardMaterial({ color: '#e0f2fe', emissive: '#38bdf8', emissiveIntensity: 0.65, transparent: true, opacity: 0.88 }));
+      jet.position.y = 1.56;
+      g.add(jet);
+      break;
+    }
+
+    case 'land_gazebo': {
+      // 2x2 Timber Café Pergola with Warm String Lights & Bistro Set
+      addBox(g, 2.95, 0.12, 2.95, oakMat(), 0, 0.06, 0);
+      for (const [px, pz] of [[-1.3, -1.3], [1.3, -1.3], [-1.3, 1.3], [1.3, 1.3]]) {
+        addBox(g, 0.14, 2.2, 0.14, walnutMat(), px, 1.16, pz);
+      }
+      for (let i = -2; i <= 2; i++) addBox(g, 2.9, 0.09, 0.14, walnutMat(), 0, 2.26, i * 0.56);
+      const bulbMat = new THREE.MeshStandardMaterial({ color: '#fef3c7', emissive: '#fbbf24', emissiveIntensity: 1.2 });
+      for (let i = -2; i <= 2; i++) {
+        const b = new THREE.Mesh(new THREE.SphereGeometry(0.08, 6, 6), bulbMat);
+        b.position.set(i * 0.58, 2.12, 1.3);
+        g.add(b);
+      }
+      const tbl = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 0.06, 12), creamMat());
+      tbl.position.set(0, 0.78, 0);
+      g.add(tbl);
+      addBox(g, 0.12, 0.72, 0.12, darkMetalMat(), 0, 0.42, 0);
+      break;
+    }
+
+    case 'land_bench_lamp': {
+      addBox(g, 1.15, 0.08, 0.44, oakMat(), -0.1, 0.44, 0.18);
+      addBox(g, 1.15, 0.36, 0.07, oakMat(), -0.1, 0.66, -0.02);
+      for (const lx of [-0.55, 0.35]) addBox(g, 0.08, 0.44, 0.42, darkMetalMat(), lx, 0.22, 0.18);
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.07, 2.1, 8), darkMetalMat());
+      post.position.set(0.52, 1.05, -0.24);
+      g.add(post);
+      const globe = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 10), new THREE.MeshStandardMaterial({ color: '#fef9c3', emissive: '#fbbf24', emissiveIntensity: 1.4 }));
+      globe.position.set(0.52, 2.18, -0.24);
+      g.add(globe);
+      break;
+    }
+
+    case 'land_pickleball': {
+      // 3x2 Vivid Coastal Pickleball / Mini-Tennis Court!
+      const courtOuter = mat('pbOuter', () => new THREE.MeshStandardMaterial({ color: '#0d9488', roughness: 0.78 }));
+      const courtInner = mat('pbInner', () => new THREE.MeshStandardMaterial({ color: '#2563eb', roughness: 0.72 }));
+      addBox(g, 4.65, 0.08, 3.05, courtOuter, 0, 0.04, 0);
+      addBox(g, 3.85, 0.02, 2.25, courtInner, 0, 0.09, 0);
+      addBox(g, 3.85, 0.025, 0.05, creamMat(), 0, 0.10, -1.12);
+      addBox(g, 3.85, 0.025, 0.05, creamMat(), 0, 0.10, 1.12);
+      // Center net
+      addBox(g, 0.05, 0.62, 2.42, creamMat(), 0, 0.36, 0);
+      for (const nz of [-1.22, 1.22]) addBox(g, 0.09, 0.72, 0.09, darkMetalMat(), 0, 0.38, nz);
+      break;
+    }
+
+    case 'land_stage': {
+      // 3x2 Outdoor Event & Concert Stage with Glowing LED Backdrop!
+      addBox(g, 4.5, 0.45, 2.8, darkMetalMat(), 0, 0.225, 0);
+      for (const [px, pz] of [[-2.1, -1.2], [2.1, -1.2], [-2.1, 1.1], [2.1, 1.1]]) {
+        addBox(g, 0.16, 2.6, 0.16, silverMat(), px, 1.65, pz);
+      }
+      addBox(g, 4.4, 0.22, 2.5, darkMetalMat(), 0, 2.95, -0.05);
+      const ledBg = new THREE.MeshStandardMaterial({ color: '#ec4899', emissive: '#a855f7', emissiveIntensity: 1.1, roughness: 0.25 });
+      addBox(g, 3.6, 1.65, 0.12, ledBg, 0, 1.55, -1.12);
+      for (const sx of [-1.75, 1.75]) addBox(g, 0.55, 0.95, 0.52, darkMetalMat(), sx, 0.92, 0.75);
+      break;
+    }
+
+    case 'land_bbq': {
+      // 2x1 Outdoor BBQ Grill & Picnic Table + String Lights
+      addBox(g, 2.85, 0.08, 1.35, stoneMat, 0, 0.04, 0);
+      addBox(g, 1.05, 0.78, 0.62, darkMetalMat(), -0.72, 0.43, -0.15);
+      const coals = new THREE.MeshStandardMaterial({ color: '#f97316', emissive: '#ea580c', emissiveIntensity: 1.5 });
+      addBox(g, 0.76, 0.08, 0.42, coals, -0.72, 0.85, -0.15);
+      addBox(g, 1.15, 0.08, 0.68, oakMat(), 0.65, 0.72, 0.05);
+      addBox(g, 1.15, 0.08, 0.24, oakMat(), 0.65, 0.42, -0.45);
+      addBox(g, 1.15, 0.08, 0.24, oakMat(), 0.65, 0.42, 0.52);
+      break;
+    }
+
+    case 'land_paver': {
+      addBox(g, 1.54, 0.06, 1.54, stoneMat, 0, 0.03, 0);
+      addBox(g, 1.32, 0.02, 1.32, creamMat(), 0, 0.065, 0);
+      break;
+    }
+
+    case 'land_statue': {
+      // 2x2 Golden Unicorn / Tech Monument on Marble Plinth
+      addBox(g, 2.6, 0.34, 2.6, stoneMat, 0, 0.17, 0);
+      addBox(g, 1.85, 0.65, 1.85, creamMat(), 0, 0.66, 0);
+      const sculp = new THREE.Mesh(new THREE.OctahedronGeometry(0.88, 0), goldMat());
+      sculp.position.y = 2.05;
+      sculp.scale.set(0.85, 1.35, 0.85);
+      sculp.castShadow = true;
+      g.add(sculp);
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(1.05, 0.07, 10, 24), goldMat());
+      ring.position.y = 2.05;
+      ring.rotation.x = 0.55;
+      g.add(ring);
+      g.userData.spinPart = ring;
+      break;
+    }
+
+    case 'land_supercar': {
+      // 2x1 Spotlighted Glass Supercar Showcase Pad
+      addBox(g, 2.9, 0.22, 1.45, darkMetalMat(), 0, 0.11, 0);
+      const edgeGlow = new THREE.MeshStandardMaterial({ color: '#38bdf8', emissive: '#0ea5e9', emissiveIntensity: 1.2 });
+      addBox(g, 2.78, 0.05, 1.35, edgeGlow, 0, 0.23, 0);
+      const carBodyMat = new THREE.MeshStandardMaterial({ color: '#ef4444', roughness: 0.18, metalness: 0.72 });
+      addBox(g, 2.15, 0.38, 0.96, carBodyMat, 0, 0.48, 0);
+      addBox(g, 1.15, 0.30, 0.82, glassMat(), -0.1, 0.78, 0);
+      for (const [wx, wz] of [[-0.68, -0.48], [0.68, -0.48], [-0.68, 0.48], [0.68, 0.48]]) {
+        const w = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.12, 12), darkMetalMat());
+        w.rotation.x = Math.PI / 2;
+        w.position.set(wx, 0.36, wz);
+        g.add(w);
+      }
+      break;
+    }
+
+    case 'land_billboard': {
+      // 2x1 Giant Glowing Corporate LED Billboard
+      for (const px of [-0.95, 0.95]) addBox(g, 0.16, 2.2, 0.16, darkMetalMat(), px, 1.1, 0);
+      addBox(g, 2.85, 1.42, 0.18, darkMetalMat(), 0, 2.18, 0);
+      const screenTex = getSignTexture('THIRD’S EMPIRE', 'VŨNG TÀU TECH & RESORT');
+      const scrMat = new THREE.MeshStandardMaterial({
+        map: screenTex, emissive: '#ffffff', emissiveMap: screenTex, emissiveIntensity: 0.72, roughness: 0.25,
+      });
+      addBox(g, 2.68, 1.24, 0.05, scrMat, 0, 2.18, 0.10);
+      break;
+    }
+
+    case 'land_solar_tree': {
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.10, 0.16, 2.0, 8), silverMat());
+      trunk.position.y = 1.0;
+      g.add(trunk);
+      const panelMat = new THREE.MeshStandardMaterial({ color: '#1e3a8a', emissive: '#1d4ed8', emissiveIntensity: 0.35, roughness: 0.22, metalness: 0.65 });
+      for (let i = 0; i < 4; i++) {
+        const a = (i * Math.PI) / 2;
+        const leaf = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.05, 0.58), panelMat);
+        leaf.position.set(Math.cos(a) * 0.48, 2.05, Math.sin(a) * 0.48);
+        leaf.rotation.y = -a;
+        leaf.rotation.z = 0.22;
+        g.add(leaf);
+      }
+      break;
+    }
+
+    default: {
+      addBox(g, 1.0, 0.6, 1.0, grassBright, 0, 0.3, 0);
+    }
+  }
+
+  return g;
+}
+
 

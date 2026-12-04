@@ -10,7 +10,7 @@
 <title>Third’s Office — Xây dựng &amp; Quản lý Văn phòng 3D</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="../fonts/fonts.css">
-<link rel="stylesheet" href="./office.css">
+<link rel="stylesheet" href="./office.css?v=6">
 </head>
 <body>
 <div id="world" aria-label="Mô hình văn phòng 3D isometric, kéo để xoay, cuộn để phóng to"></div>
@@ -27,6 +27,8 @@
       <span class="brand-name" id="company-name">Third’s Studio</span>
       <span class="loc-pill" title="Trụ sở đặt tại Đại lộ Thùy Vân, Bãi Sau, TP. Vũng Tàu">TP. Vũng Tàu</span>
       <span class="tier-pill" id="company-tier">Startup</span>
+      <button type="button" class="studio-up-btn" id="btn-studio-upgrade" title="Mở bảng Nâng cấp tầng Trụ sở Studio (tối đa 5 tầng + Helipad)">⬆ Nâng Studio · T1/5</button>
+      <button type="button" class="ceo-roam-btn" id="btn-ceo-roam" title="Nhập vai CEO đi bộ, lái Siêu xe (F) hoặc bay Trực thăng (T) dạo quanh Vũng Tàu (Phím V)">🏎️ Nhập vai CEO</button>
       <span class="admin-tag" id="admin-tag" title="Chế độ Sandbox · Xây và nâng cấp miễn phí" hidden>Sandbox</span>
     </div>
   </div>
@@ -74,10 +76,16 @@
 <!-- Live Vung Tau City Event & Weather Pill -->
 <div id="city-event-pill" class="city-event-pill" hidden aria-live="polite"></div>
 
+<!-- Live Urgent Crisis Alert Banner (Server Overheat / DDoS / VIP Deal) -->
+<div id="crisis-bar" class="crisis-bar" hidden aria-live="assertive"></div>
+
 <!-- Active Tool Mode Banner -->
 <div id="mode-banner" class="mode-banner" hidden>
   <span id="mode-text"></span>
   <div class="mode-actions">
+    <button type="button" id="btn-toggle-palette" hidden title="Ẩn / Hiện bảng chọn phòng hoặc nội thất">
+      <span>Bảng chọn</span>
+    </button>
     <button type="button" id="btn-rotate-tool" hidden title="Xoay nội thất 90° (Phím R)">
       <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg>
       <span>Xoay (R)</span>
@@ -85,6 +93,9 @@
     <button type="button" id="btn-cancel-tool">Xong (Esc)</button>
   </div>
 </div>
+
+<!-- Multi-Floor Elevator Switcher (T1..T5) -->
+<aside id="floor-switcher" class="floor-switcher" aria-label="Chuyển tầng Trụ sở Studio"></aside>
 
 <!-- Camera & Lighting Floating Controls -->
 <aside class="cam-controls" aria-label="Điều khiển góc nhìn và ánh sáng">
@@ -116,6 +127,9 @@
   <button type="button" id="toggle-mute" aria-pressed="false" title="Bật / Tắt âm thanh hiệu ứng & sóng biển Bãi Sau" aria-label="Âm thanh">
     <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
   </button>
+  <button type="button" id="cycle-perf" aria-pressed="false" title="Chế độ đồ họa: Cân bằng / Siêu mượt (FPS cao) / Đẹp" aria-label="Chế độ đồ họa">
+    <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h7l-1 8 10-12h-7l1-8z"/></svg>
+  </button>
 </aside>
 
 <!-- Bottom Management Dock -->
@@ -132,6 +146,10 @@
     <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11V7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v4"/><path d="M2 11h20v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-6z"/><path d="M6 19v2M18 19v2"/></svg>
     <span>Nội thất 3D</span>
   </button>
+  <button type="button" data-drawer="landscape">
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-7"/><path d="M12 15c-4 0-7-2.5-7-6.5C5 5.5 8 3 12 2c4 1 7 3.5 7 6.5 0 4-3 6.5-7 6.5z"/><path d="M8 22h8"/></svg>
+    <span>Cảnh quan</span>
+  </button>
   <button type="button" data-action="demolish">
     <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/></svg>
     <span>Dỡ bỏ</span>
@@ -141,13 +159,17 @@
     <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V7l6-4v18"/><path d="M19 21V11l-8-4"/><path d="M9 9h.01M9 13h.01M9 17h.01M15 13h.01M15 17h.01"/></svg>
     <span>Phố Vũng Tàu</span>
   </button>
+  <button type="button" data-drawer="market">
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 14l4-4 3 3 6-7"/><path d="M16 6h4v4"/></svg>
+    <span>Sàn &amp; R&amp;D</span>
+  </button>
   <button type="button" data-drawer="staff">
     <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
     <span>Nhân sự</span>
   </button>
   <button type="button" data-drawer="contracts">
     <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8M8 17h5"/></svg>
-    <span>Hợp đồng</span>
+    <span>Dự án &amp; SP</span>
   </button>
   <button type="button" data-drawer="finance">
     <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/></svg>
@@ -168,17 +190,26 @@
 <!-- Notifications -->
 <div id="toasts" class="toasts" aria-live="polite"></div>
 
+<!-- CEO Free-Roam & Vehicle Bar (shown while in Playable CEO Mode) -->
+<aside id="ceo-bar" class="ceo-bar" hidden aria-label="Điều khiển Nhập vai CEO"></aside>
+
+<!-- Interactive CEO Decision Dilemma Modal -->
+<aside id="dilemma-modal" class="dilemma-modal" hidden aria-live="polite"></aside>
+
+<!-- Interactive Minigames, 3-Slider Product Studio & 4-Critic Review Modal -->
+<aside id="tycoon-modal" class="dilemma-modal" hidden aria-live="polite"></aside>
+
 <!-- Quick Guide Modal -->
 <aside id="tips" class="tips" hidden>
   <div class="tips-head">
-    <h2>Third’s Office · TP. Vũng Tàu</h2>
-    <p>Xây dựng &amp; điều hành trụ sở công nghệ 3D ngay mặt tiền đường Thùy Vân, Bãi Sau.</p>
+    <h2>Third’s Office · TP. Vũng Tàu Tycoon 2.0</h2>
+    <p>Xây dựng Siêu Khuôn Viên 5 Tầng, quy hoạch 6 Đại Khu Đất Vũng Tàu &amp; phát triển Sản Phẩm Công Nghệ Riêng!</p>
   </div>
   <ol>
-    <li><b>Đế chế TP. Vũng Tàu &amp; Tự động đóng/mở mái:</b> cuộn chuột ra xa (hoặc bấm <b>Bản đồ (M)</b>) để mái tòa nhà tự động đóng kín ngắm toàn cảnh phố biển — nhấp trực tiếp vào <b>7 công trình Vũng Tàu</b> (Café, Beach Bar, Villa, Tech Lab, Hải đăng, Khách sạn, Tháp Tài chính) hoặc mở tab <b>Phố Vũng Tàu</b> để mua, nâng cấp Lv.1–3 và nâng trụ sở lên <b>3 tầng</b>.</li>
-    <li><b>Tương tác nhân vật Chibi:</b> cuộn chuột lại gần hoặc nhấp vào Trụ sở chính để mở mặt cắt nội thất, rồi nhấp vào nhân viên Chibi để dẫn đi, pha cà phê, thuyết trình, kiểm tra Server hoặc nói chuyện team.</li>
-    <li><b>Xây phòng &amp; Nội thất 3D:</b> mở rộng 6 loại phòng trên lưới khuôn viên, xoay (<b>R</b>) và đặt 20 món nội thất 3D tăng tiện nghi &amp; uy tín.</li>
-    <li><b>Hợp đồng &amp; Dòng tiền:</b> ký dự án kiếm tiền + MRR, kết hợp thu nhập thụ động từ các bất động sản quanh TP. Vũng Tàu để vươn lên Kỳ Lân 5 Sao.</li>
+    <li><b>Đế chế &amp; 6 Đại Khu Đất Vũng Tàu:</b> cuộn ra xa (hoặc bấm <b>Bản đồ (M)</b>) để nhấp vào <b>6 Khu Đất Đầu Tư</b> (chọn 1 trong 3 đại công trình 3D như Vòng quay Mặt Trời, Bến Du Thuyền, Grand Mall, AI Cloud, Sân Golf… nâng Lv.1–5) và <b>7 Cơ sở Biểu tượng</b> (Lv.1–5 + chọn Nhánh Chuyên Biệt A/B) cùng <b>Chiến dịch Pháo hoa 3D</b>!</li>
+    <li><b>Cảnh quan Ngoài trời &amp; Trụ sở 5 Tầng:</b> mở <b>Cảnh quan</b> để xây Hồ bơi Resort, Hồ cá Koi, Sân Pickleball, Sân khấu, Tượng Kỳ Lân quanh sân cỏ 32×32; dùng nút <b>T1–T5</b> bên phải (hoặc <b>[ / ]</b>) để vào thiết kế từng tầng riêng biệt.</li>
+    <li><b>Sản Phẩm Công Nghệ Riêng &amp; Quyết định CEO:</b> vào tab <b>Dự án &amp; SP</b> để tự phát triển 5 sản phẩm IP (<b>v1.0 → v5.0</b>) kéo hàng triệu người dùng + xử lý các tình huống CEO bất ngờ mỗi vài ngày!</li>
+    <li><b>Camera tự do 360° &amp; Xoay / Di chuyển 3D:</b> kéo chuột trái xoay mọi góc, <b>WASD / chuột phải</b> lia bản đồ; khi đặt hoặc chọn đồ nội thất/cảnh quan bấm <b>R</b> xoay 90° hoặc <b>G</b> di chuyển miễn phí!</li>
   </ol>
   <div class="tips-foot">
     <button type="button" id="tips-close" class="btn-primary">Bắt đầu điều hành</button>

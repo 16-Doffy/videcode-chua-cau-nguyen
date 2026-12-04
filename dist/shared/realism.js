@@ -268,9 +268,28 @@ function getSharedMats() {
     stoneSand: new THREE.MeshStandardMaterial({ color: '#c8ab82', map: stoneTex, bumpMap: stoneTex, bumpScale: 0.07, roughness: 0.9 }),
     stoneIce: new THREE.MeshPhysicalMaterial({ color: '#d8f1ff', roughness: 0.18, metalness: 0.05, clearcoat: 0.5, transparent: true, opacity: 0.92 }),
     moss: new THREE.MeshStandardMaterial({ color: '#567c3c', roughness: 0.95 }),
+    coco: new THREE.MeshStandardMaterial({ color: '#6b4226', roughness: 0.78 }),
     leafCache: new Map(),
   };
   return sharedMats;
+}
+
+let treeGeos = null;
+function getTreeGeos() {
+  if (treeGeos) return treeGeos;
+  treeGeos = {
+    palmSeg: new THREE.CylinderGeometry(0.18, 0.22, 1.15, 7),
+    palmCoco: new THREE.SphereGeometry(0.14, 7, 7),
+    palmFrondIn: new THREE.BoxGeometry(1.35, 0.06, 0.42),
+    palmFrondOut: new THREE.ConeGeometry(0.32, 1.45, 5),
+    treeTrunk: new THREE.CylinderGeometry(0.16, 0.28, 2.2, 7),
+    treeLimb: new THREE.CylinderGeometry(0.06, 0.12, 1.05, 6),
+    treePuff: new THREE.DodecahedronGeometry(1.0, 1),
+  };
+  for (const geo of Object.values(treeGeos)) {
+    geo.userData.shared = true;
+  }
+  return treeGeos;
 }
 
 function leafMat(hex) {
@@ -408,89 +427,87 @@ export function createRealisticTree(kind = 'tropical', scale = 1, seed = 1) {
       g.add(stalk);
     }
   } else if (kind === 'palm') {
-    // Realistic curved coastal coconut palm with ringed trunk, coconuts & arched multi-segment fronds
+    // Realistic curved coastal coconut palm (shared geometries & smart shadow casters for 60fps!)
+    const G = getTreeGeos();
     const lean = (rnd() - 0.5) * 0.28;
-    const segs = 7;
+    const segs = 4;
     let y = 0; let ox = 0;
     for (let i = 0; i < segs; i++) {
-      const rB = 0.22 - i * 0.017;
-      const rT = 0.20 - i * 0.017;
-      const h = 0.68;
-      const seg = new THREE.Mesh(new THREE.CylinderGeometry(rT, rB, h, 8), M.bark);
-      seg.position.set(ox + lean * i * 0.06, y + h / 2, 0);
-      seg.rotation.z = -lean * (0.35 + i * 0.08);
-      seg.castShadow = true;
+      const rScale = 1 - i * 0.12;
+      const h = 1.15;
+      const seg = new THREE.Mesh(G.palmSeg, M.bark);
+      seg.scale.set(rScale, 1, rScale);
+      seg.position.set(ox + lean * i * 0.11, y + h / 2, 0);
+      seg.rotation.z = -lean * (0.35 + i * 0.14);
+      if (i === 0 || i === 2) seg.castShadow = true;
       g.add(seg);
       y += h * 0.94;
-      ox += lean * 0.14;
+      ox += lean * 0.24;
     }
-    const cocoMat = new THREE.MeshStandardMaterial({ color: '#6b4226', roughness: 0.78 });
-    for (let i = 0; i < 4; i++) {
-      const a = (i / 4) * Math.PI * 2;
-      const coco = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 8), cocoMat);
+    for (let i = 0; i < 3; i++) {
+      const a = (i / 3) * Math.PI * 2;
+      const coco = new THREE.Mesh(G.palmCoco, M.coco);
       coco.position.set(ox + Math.cos(a) * 0.18, y - 0.1, Math.sin(a) * 0.18);
       g.add(coco);
     }
     const crown = new THREE.Group();
     crown.position.set(ox, y + 0.04, 0);
     const frondColors = ['#2f7d40', '#3d8f4c', '#4a9e52'];
-    for (let i = 0; i < 9; i++) {
-      const angle = (i / 9) * Math.PI * 2 + (rnd() - 0.5) * 0.2;
+    for (let i = 0; i < 7; i++) {
+      const angle = (i / 7) * Math.PI * 2 + (rnd() - 0.5) * 0.2;
       const fg = new THREE.Group();
       fg.rotation.y = angle;
       const droop = i % 2 === 0 ? 0.15 : -0.1;
-      // Arched 2-piece frond (stem + drooping blade)
-      const inner = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.06, 0.42), leafMat(frondColors[i % 3]));
+      const inner = new THREE.Mesh(G.palmFrondIn, leafMat(frondColors[i % 3]));
       inner.position.set(0.68, 0.18 + droop, 0);
       inner.rotation.z = 0.16 + droop * 0.4;
-      inner.castShadow = true;
-      const outer = new THREE.Mesh(new THREE.ConeGeometry(0.32, 1.45, 5), leafMat(frondColors[(i + 1) % 3]));
+      if (i % 2 === 0) inner.castShadow = true;
+      const outer = new THREE.Mesh(G.palmFrondOut, leafMat(frondColors[(i + 1) % 3]));
       outer.scale.set(1.0, 1.0, 0.18);
       outer.position.set(1.72, -0.02 + droop, 0);
       outer.rotation.z = -Math.PI * 0.66;
-      outer.castShadow = true;
       fg.add(inner, outer);
       crown.add(fg);
     }
     g.add(crown);
     g.userData.crown = crown;
   } else {
-    // Broadleaf coastal / park shade tree ('tropical'): flared trunk -> 3 fork branches -> 8 organic foliage clusters
+    // Broadleaf coastal / park shade tree ('tropical'): shared geometries & 3 key shadow casters
+    const G = getTreeGeos();
     const trunkH = 2.05 + rnd() * 0.35;
-    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.28, trunkH, 8), M.bark);
+    const trunk = new THREE.Mesh(G.treeTrunk, M.bark);
+    trunk.scale.set(1, trunkH / 2.2, 1);
     trunk.position.y = trunkH / 2;
     trunk.castShadow = true;
     trunk.receiveShadow = true;
     g.add(trunk);
 
     const greens = ['#2f753a', '#3d8b46', '#4da152', '#266331', '#5eb05d'];
-    for (let i = 0; i < 3; i++) {
-      const a = (i / 3) * Math.PI * 2 + rnd() * 0.6;
-      const limb = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.12, 1.05, 6), M.bark);
-      limb.position.set(Math.cos(a) * 0.34, trunkH + 0.22, Math.sin(a) * 0.34);
+    for (let i = 0; i < 2; i++) {
+      const a = i * Math.PI + rnd() * 0.9;
+      const limb = new THREE.Mesh(G.treeLimb, M.bark);
+      limb.position.set(Math.cos(a) * 0.32, trunkH + 0.22, Math.sin(a) * 0.32);
       limb.rotation.z = -Math.cos(a) * 0.55;
       limb.rotation.x = Math.sin(a) * 0.55;
-      limb.castShadow = true;
       g.add(limb);
     }
 
     const clusters = [
-      [0, trunkH + 1.35, 0, 1.05],
-      [0.85, trunkH + 0.85, 0.35, 0.88],
-      [-0.82, trunkH + 0.92, 0.42, 0.86],
-      [0.25, trunkH + 0.88, -0.88, 0.84],
-      [-0.42, trunkH + 0.78, -0.68, 0.76],
-      [0.58, trunkH + 1.25, -0.35, 0.78],
-      [-0.52, trunkH + 1.22, 0.12, 0.74],
+      [0, trunkH + 1.32, 0, 1.08],
+      [0.84, trunkH + 0.86, 0.34, 0.90],
+      [-0.82, trunkH + 0.90, 0.40, 0.88],
+      [0.24, trunkH + 0.88, -0.86, 0.86],
+      [-0.46, trunkH + 1.15, -0.25, 0.82],
     ];
     clusters.forEach(([cx, cy, cz, cr], idx) => {
+      const s = cr * (0.92 + rnd() * 0.16);
       const puff = new THREE.Mesh(
-        new THREE.DodecahedronGeometry(cr * (0.9 + rnd() * 0.2), 1),
+        G.treePuff,
         leafMat(greens[(idx + Math.floor(seed)) % greens.length]),
       );
-      puff.position.set(cx + (rnd() - 0.5) * 0.22, cy, cz + (rnd() - 0.5) * 0.22);
-      puff.scale.set(1.08, 0.86, 1.05);
-      puff.castShadow = true;
+      puff.position.set(cx + (rnd() - 0.5) * 0.2, cy, cz + (rnd() - 0.5) * 0.2);
+      puff.scale.set(s * 1.08, s * 0.86, s * 1.05);
+      if (idx < 2) puff.castShadow = true;
       puff.receiveShadow = true;
       g.add(puff);
     });
@@ -658,12 +675,10 @@ export function createAnimatedWaterMaterial({ color = '#249bb8', opacity = 0.90,
   bump.wrapS = THREE.RepeatWrapping;
   bump.wrapT = THREE.RepeatWrapping;
   bump.repeat.set(repeatX, repeatY);
-  return new THREE.MeshPhysicalMaterial({
+  return new THREE.MeshStandardMaterial({
     color,
-    roughness: 0.14,
-    metalness: 0.08,
-    clearcoat: 0.85,
-    clearcoatRoughness: 0.12,
+    roughness: 0.15,
+    metalness: 0.18,
     bumpMap: bump,
     bumpScale: 0.08,
     transparent: opacity < 1,

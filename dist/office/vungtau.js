@@ -3,7 +3,7 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { GLTFLoader } from '../zoo/vendor/GLTFLoader.js';
 import { createChibiCharacter } from './chibi.js';
-import { CITY_PROPERTIES, CITY_PROPERTY_ORDER } from './data.js';
+import { CITY_PROPERTIES, CITY_PROPERTY_ORDER, LAND_PLOTS, LAND_PLOT_ORDER } from './data.js';
 import {
   createRealisticTree, createGlowHalo, createAnimatedWaterMaterial, animateWaterMaterial,
 } from '../shared/realism.js';
@@ -38,10 +38,10 @@ function assetBaseScale(pack, name) {
   return 2.4;
 }
 
-function normalizeAsset(scene, targetScale = 1) {
+function normalizeAsset(scene, targetScale = 1, castShadow = true) {
   scene.traverse((o) => {
     if (o.isMesh) {
-      o.castShadow = true;
+      o.castShadow = castShadow;
       o.receiveShadow = true;
       if (o.material) {
         const mats = Array.isArray(o.material) ? o.material : [o.material];
@@ -76,7 +76,8 @@ export async function preloadVungTauAssets(onStep) {
       url,
       (gltf) => {
         const sc = assetBaseScale(pack, name);
-        cityBank.set(`${pack}/${name}`, normalizeAsset(gltf.scene, sc));
+        const shouldCast = pack === 'car' || name.startsWith('building-');
+        cityBank.set(`${pack}/${name}`, normalizeAsset(gltf.scene, sc, shouldCast));
         if (onStep) onStep();
         resolve();
       },
@@ -218,13 +219,11 @@ function createVungTauLighthouse() {
   const lowerCliff = new THREE.Mesh(new THREE.CylinderGeometry(6.8, 10.2, 2.4, 11), rockMat);
   lowerCliff.position.y = 0.6;
   lowerCliff.receiveShadow = true;
-  lowerCliff.castShadow = true;
   g.add(lowerCliff);
 
   const baseHill = new THREE.Mesh(new THREE.CylinderGeometry(4.6, 7.2, 3.8, 10), hillMat);
   baseHill.position.y = 3.2;
   baseHill.receiveShadow = true;
-  baseHill.castShadow = true;
   g.add(baseHill);
 
   const rock1 = new THREE.Mesh(new THREE.DodecahedronGeometry(2.8, 0), rockMat);
@@ -363,10 +362,14 @@ export class VungTauCity {
     this.waves = [];
     this.lighthouse = null;
     this.propertyHitGroup = new THREE.Group();
+    this.landPlotHitGroup = new THREE.Group();
     this.propertyUpgradeGroup = new THREE.Group();
     this.heatmapGroup = new THREE.Group();
     this.heatmapGroup.visible = false;
     this.propertyAnchors = new Map();
+    this.landPlotAnchors = new Map();
+    this.ferrisWheels = [];
+    this.spinLandmarks = [];
     this.lightingMode = 'day';
   }
 
@@ -384,7 +387,11 @@ export class VungTauCity {
     this.headlights = [];
     this.waves = [];
     this.propertyAnchors.clear();
+    this.landPlotAnchors.clear();
+    this.ferrisWheels = [];
+    this.spinLandmarks = [];
     this.propertyHitGroup = new THREE.Group();
+    this.landPlotHitGroup = new THREE.Group();
     this.propertyUpgradeGroup = new THREE.Group();
     this.heatmapGroup = new THREE.Group();
     this.heatmapGroup.visible = false;
@@ -401,7 +408,7 @@ export class VungTauCity {
     this.buildTrafficVehicles();
     this.buildStreetPedestrians();
     this.buildOffshoreBoats();
-    this.root.add(this.propertyHitGroup, this.propertyUpgradeGroup, this.heatmapGroup);
+    this.root.add(this.propertyHitGroup, this.landPlotHitGroup, this.propertyUpgradeGroup, this.heatmapGroup);
   }
 
   setHeatmapMode(on, state) {
@@ -445,10 +452,10 @@ export class VungTauCity {
       new THREE.MeshStandardMaterial({ color: '#7aaa6c', roughness: 0.9, flatShading: true }),
     ];
     const hills = [
-      [-86, -68, 28, 16, 0], [-56, -74, 34, 24, 1], [-20, -78, 36, 22, 2],
-      [18, -80, 38, 26, 0], [56, -74, 34, 21, 1], [88, -68, 28, 16, 2],
-      [-74, -46, 20, 12, 1], [76, -46, 22, 13, 0],
-      [-76, -12, 18, 10, 2], [78, -12, 20, 11, 1],
+      [-104, -84, 32, 18, 0], [-68, -90, 38, 26, 1], [-24, -96, 40, 24, 2],
+      [22, -96, 42, 28, 0], [68, -90, 38, 23, 1], [106, -84, 32, 18, 2],
+      [-92, -56, 24, 14, 1], [94, -56, 26, 15, 0],
+      [-94, -14, 22, 12, 2], [96, -14, 24, 13, 1],
     ];
     for (const [hx, hz, rad, h, mi] of hills) {
       const m = new THREE.Mesh(new THREE.ConeGeometry(rad, h, 8), hillMats[mi]);
@@ -461,95 +468,95 @@ export class VungTauCity {
 
     // Lush rolling meadow carpet extending smoothly behind city blocks into the hills
     const backMeadow = new THREE.Mesh(
-      new THREE.PlaneGeometry(340, 140),
+      new THREE.PlaneGeometry(460, 170),
       new THREE.MeshStandardMaterial({ color: '#7ea968', roughness: 0.95 }),
     );
     backMeadow.rotation.x = -Math.PI / 2;
-    backMeadow.position.set(0, -0.11, -110);
+    backMeadow.position.set(0, -0.11, -134);
     backMeadow.receiveShadow = true;
     this.root.add(backMeadow);
   }
 
   buildTerrainAndBeach() {
-    // 1. Warm urban sub-base covering city blocks & streets north of the seawall
+    // 1. Warm urban sub-base covering city blocks & streets north of the seawall (scaled for 32x32 mega-campus)
     const urbanGround = new THREE.Mesh(
-      new THREE.PlaneGeometry(340, 160),
+      new THREE.PlaneGeometry(440, 210),
       new THREE.MeshStandardMaterial({ color: '#cfc8bc', roughness: 0.94 }),
     );
     urbanGround.rotation.x = -Math.PI / 2;
-    urbanGround.position.set(0, -0.14, -51);
+    urbanGround.position.set(0, -0.14, -64);
     urbanGround.receiveShadow = true;
     this.root.add(urbanGround);
 
-    // 2. Central HQ Campus Block Sidewalk Apron ([-16.4, +16.4], crisp raised stone curb above road!)
+    // 2. Central HQ Mega-Campus Block Sidewalk Apron ([-27.6, +27.6], crisp raised stone curb above road!)
     const blockSidewalk = new THREE.Mesh(
-      new THREE.BoxGeometry(32.8, 0.16, 32.8),
+      new THREE.BoxGeometry(55.2, 0.16, 55.2),
       this.paverMat,
     );
     blockSidewalk.position.set(0, -0.06, 0); // top = +0.02
     blockSidewalk.receiveShadow = true;
     this.root.add(blockSidewalk);
 
-    // 3. Central HQ Campus Manicured Lawn Base ([-15.1, +15.1] — replaces bare dead gray concrete!)
+    // 3. Central HQ Mega-Campus Manicured Lawn Base ([-26.3, +26.3] — 32x32 buildable estate!)
     const campusLawn = new THREE.Mesh(
-      new THREE.BoxGeometry(30.2, 0.024, 30.2),
+      new THREE.BoxGeometry(52.6, 0.024, 52.6),
       this.lawnMat,
     );
     campusLawn.position.set(0, 0.022, 0); // top = +0.034 (world Y = -0.186)
     campusLawn.receiveShadow = true;
     this.root.add(campusLawn);
 
-    // 4. Cong Vien Bai Sau — Elevated Seaside Coastal Promenade Park (Z = 22.6 .. 29.0)
+    // 4. Cong Vien Bai Sau — Elevated Seaside Coastal Promenade Park (Z = 33.8 .. 40.2)
     const promenade = new THREE.Mesh(
-      new THREE.BoxGeometry(340, 0.22, 6.4),
+      new THREE.BoxGeometry(440, 0.22, 6.4),
       this.paverMat,
     );
-    promenade.position.set(0, -0.08, 25.8); // top = +0.03
+    promenade.position.set(0, -0.08, 37.0); // top = +0.03
     promenade.receiveShadow = true;
     this.root.add(promenade);
 
     // Lush green coastal park grass strips along the promenade (split around central beach plaza)
-    for (const [gx, gw] of [[-70, 92], [-13, 18], [13, 18], [70, 92]]) {
+    for (const [gx, gw] of [[-86, 112], [-15, 21], [15, 21], [86, 112]]) {
       const parkGrass = new THREE.Mesh(new THREE.BoxGeometry(gw, 0.04, 2.8), this.lawnMat);
-      parkGrass.position.set(gx, 0.035, 26.0);
+      parkGrass.position.set(gx, 0.035, 37.2);
       parkGrass.receiveShadow = true;
       this.root.add(parkGrass);
     }
 
-    // 5. White-Stone Seawall Retaining Embankment & Coastal Balustrade (Z = 29.0)
+    // 5. White-Stone Seawall Retaining Embankment & Coastal Balustrade (Z = 40.2)
     const wallStoneMat = new THREE.MeshStandardMaterial({ color: '#e7e2d8', roughness: 0.8 });
     const wallCapMat = new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.65 });
     const railMat = new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.5, metalness: 0.35 });
 
-    const seawall = new THREE.Mesh(new THREE.BoxGeometry(340, 0.82, 0.65), wallStoneMat);
-    seawall.position.set(0, -0.34, 29.0);
+    const seawall = new THREE.Mesh(new THREE.BoxGeometry(440, 0.82, 0.65), wallStoneMat);
+    seawall.position.set(0, -0.34, 40.2);
     seawall.castShadow = true;
     seawall.receiveShadow = true;
     this.root.add(seawall);
 
-    // Coastal railing segments interrupted cleanly by 3 wide stone stairways to the beach (X = -20, 0, +22)
-    const stairCenters = [-20, 0, 22];
+    // Coastal railing segments interrupted cleanly by 3 wide stone stairways to the beach (X = -26, 0, +28)
+    const stairCenters = [-26, 0, 28];
     const stairHalf = 2.6;
     const railSpans = [
-      [-150, -22.6], [-17.4, -2.6], [2.6, 19.4], [24.6, 150],
+      [-190, -28.6], [-23.4, -2.6], [2.6, 25.4], [30.6, 190],
     ];
     for (const [x0, x1] of railSpans) {
       const len = x1 - x0;
       const cx = (x0 + x1) / 2;
       const parapet = new THREE.Mesh(new THREE.BoxGeometry(len, 0.28, 0.34), wallCapMat);
-      parapet.position.set(cx, 0.17, 28.95);
+      parapet.position.set(cx, 0.17, 40.15);
       parapet.castShadow = true;
       this.root.add(parapet);
 
       const topRail = new THREE.Mesh(new THREE.BoxGeometry(len, 0.06, 0.08), railMat);
-      topRail.position.set(cx, 0.62, 28.95);
+      topRail.position.set(cx, 0.62, 40.15);
       this.root.add(topRail);
 
-      const posts = Math.max(2, Math.floor(len / 4.2));
+      const posts = Math.max(2, Math.floor(len / 4.8));
       for (let i = 0; i <= posts; i++) {
         const px = x0 + (i / posts) * len;
         const post = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.42, 0.1), railMat);
-        post.position.set(px, 0.44, 28.95);
+        post.position.set(px, 0.44, 40.15);
         this.root.add(post);
       }
     }
@@ -558,7 +565,7 @@ export class VungTauCity {
     for (const sx of stairCenters) {
       for (let step = 0; step < 4; step++) {
         const sy = -0.05 - step * 0.16;
-        const sz = 29.45 + step * 0.44;
+        const sz = 40.65 + step * 0.44;
         const tread = new THREE.Mesh(new THREE.BoxGeometry(stairHalf * 2, 0.16, 0.48), wallStoneMat);
         tread.position.set(sx, sy, sz);
         tread.receiveShadow = true;
@@ -568,7 +575,7 @@ export class VungTauCity {
       // Side cheek walls flanking stairs
       for (const side of [-1, 1]) {
         const cheek = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.56, 1.9), wallCapMat);
-        cheek.position.set(sx + side * (stairHalf + 0.16), -0.22, 30.0);
+        cheek.position.set(sx + side * (stairHalf + 0.16), -0.22, 41.2);
         cheek.castShadow = true;
         this.root.add(cheek);
       }
@@ -576,27 +583,27 @@ export class VungTauCity {
 
     // 6. Lower Bai Sau Golden Beach Strip (y = -0.62 — distinctly lower than city & office!)
     const sand = new THREE.Mesh(
-      new THREE.BoxGeometry(340, 0.36, 14.2),
+      new THREE.BoxGeometry(440, 0.36, 14.2),
       new THREE.MeshStandardMaterial({ color: '#f0d7a0', roughness: 0.93 }),
     );
-    sand.position.set(0, -0.78, 35.8); // top = -0.60
+    sand.position.set(0, -0.78, 47.0); // top = -0.60
     sand.receiveShadow = true;
     this.root.add(sand);
 
     // Wet sand shoreline transition
     const wetSand = new THREE.Mesh(
-      new THREE.PlaneGeometry(340, 3.2),
+      new THREE.PlaneGeometry(440, 3.2),
       new THREE.MeshStandardMaterial({ color: '#d4b278', roughness: 0.62 }),
     );
     wetSand.rotation.x = -Math.PI / 2;
-    wetSand.position.set(0, -0.68, 43.2);
+    wetSand.position.set(0, -0.68, 54.4);
     this.root.add(wetSand);
 
-    // 7. Vung Tau Shimmering PBR Turquoise Ocean (Z = 43.8 .. 220, y = -0.84)
-    const oceanMat = createAnimatedWaterMaterial({ color: '#1b9bb3', opacity: 0.96, repeatX: 28, repeatY: 16 });
-    const ocean = new THREE.Mesh(new THREE.PlaneGeometry(360, 180), oceanMat);
+    // 7. Vung Tau Shimmering PBR Turquoise Ocean (Z = 55 .. 255, y = -0.84)
+    const oceanMat = createAnimatedWaterMaterial({ color: '#1b9bb3', opacity: 0.96, repeatX: 34, repeatY: 18 });
+    const ocean = new THREE.Mesh(new THREE.PlaneGeometry(460, 200), oceanMat);
     ocean.rotation.x = -Math.PI / 2;
-    ocean.position.set(0, -0.84, 132);
+    ocean.position.set(0, -0.84, 152);
     ocean.receiveShadow = true;
     this.root.add(ocean);
     this.oceanMat = oceanMat;
@@ -604,51 +611,51 @@ export class VungTauCity {
     // Animated white surf foam wave lines gently lapping onto Bai Sau lower sand
     const foamMat = new THREE.MeshBasicMaterial({ color: '#f0f9ff', transparent: true, opacity: 0.72 });
     for (let i = 0; i < 3; i++) {
-      const wave = new THREE.Mesh(new THREE.PlaneGeometry(340, 0.85 - i * 0.16), foamMat.clone());
+      const wave = new THREE.Mesh(new THREE.PlaneGeometry(440, 0.85 - i * 0.16), foamMat.clone());
       wave.rotation.x = -Math.PI / 2;
-      wave.position.set(0, -0.76 + i * 0.005, 44.0 + i * 2.5);
+      wave.position.set(0, -0.76 + i * 0.005, 55.2 + i * 2.5);
       this.root.add(wave);
-      this.waves.push({ mesh: wave, baseZ: 44.0 + i * 2.5, phase: i * 1.9 });
+      this.waves.push({ mesh: wave, baseZ: 55.2 + i * 2.5, phase: i * 1.9 });
     }
   }
 
   buildRoadNetwork() {
-    // 4-sided Boulevard Ring surrounding the HQ Campus block at +/-19.5 (Road width = 6.2, recessed at y = -0.06)
-    // South: Duong Thuy Van (Z = +19.5)
-    // North: Duong Le Hong Phong (Z = -19.5)
-    // East:  Duong Hoang Hoa Tham (X = +19.5)
-    // West:  Duong Ha Long (X = -19.5)
+    // 4-sided Boulevard Ring surrounding the 32x32 HQ Mega-Campus block at +/-30.7 (Road width = 6.2, recessed at y = -0.06)
+    // South: Duong Thuy Van (Z = +30.7)
+    // North: Duong Le Hong Phong (Z = -30.7)
+    // East:  Duong Hoang Hoa Tham (X = +30.7)
+    // West:  Duong Ha Long (X = -30.7)
     const roadTexH = makeRoadTex(true);
-    roadTexH.repeat.set(24, 1);
+    roadTexH.repeat.set(30, 1);
     const roadMatH = new THREE.MeshStandardMaterial({ map: roadTexH, roughness: 0.86 });
 
     const roadTexV = makeRoadTex(false);
-    roadTexV.repeat.set(1, 16);
+    roadTexV.repeat.set(1, 20);
     const roadMatV = new THREE.MeshStandardMaterial({ map: roadTexV, roughness: 0.86 });
 
     const asphaltMat = new THREE.MeshStandardMaterial({ color: '#47505c', roughness: 0.86 });
 
-    // East-West boulevards (Thuy Van at Z=19.5, Le Hong Phong at Z=-19.5)
-    for (const rz of [19.5, -19.5]) {
-      const r = new THREE.Mesh(new THREE.PlaneGeometry(176, 6.2), roadMatH);
+    // East-West boulevards (Thuy Van at Z=30.7, Le Hong Phong at Z=-30.7)
+    for (const rz of [30.7, -30.7]) {
+      const r = new THREE.Mesh(new THREE.PlaneGeometry(236, 6.2), roadMatH);
       r.rotation.x = -Math.PI / 2;
       r.position.set(0, -0.06, rz);
       r.receiveShadow = true;
       this.root.add(r);
     }
 
-    // North-South avenues (Hoang Hoa Tham at X=19.5, Ha Long at X=-19.5) meeting Thuy Van cleanly at Z=19.5
-    for (const rx of [19.5, -19.5]) {
-      const r = new THREE.Mesh(new THREE.PlaneGeometry(6.2, 92), roadMatV);
+    // North-South avenues (Hoang Hoa Tham at X=30.7, Ha Long at X=-30.7) meeting Thuy Van cleanly at Z=30.7
+    for (const rx of [30.7, -30.7]) {
+      const r = new THREE.Mesh(new THREE.PlaneGeometry(6.2, 118), roadMatV);
       r.rotation.x = -Math.PI / 2;
-      r.position.set(rx, -0.058, -23.5);
+      r.position.set(rx, -0.058, -25.2);
       r.receiveShadow = true;
       this.root.add(r);
     }
 
     // Clean intersection squares
-    for (const rx of [-19.5, 19.5]) {
-      for (const rz of [-19.5, 19.5]) {
+    for (const rx of [-30.7, 30.7]) {
+      for (const rz of [-30.7, 30.7]) {
         const sq = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 6.4), asphaltMat);
         sq.rotation.x = -Math.PI / 2;
         sq.position.set(rx, -0.055, rz);
@@ -657,18 +664,18 @@ export class VungTauCity {
       }
     }
 
-    // Zebra crosswalk aligned directly with HQ Main Entrance Promenade (X = 0, Z = 19.5)
+    // Zebra crosswalk aligned directly with HQ Main Entrance Promenade (X = 0, Z = 30.7)
     const stripeMat = new THREE.MeshBasicMaterial({ color: '#f8fafc' });
     for (let i = -2; i <= 2; i++) {
       const s = new THREE.Mesh(new THREE.PlaneGeometry(0.55, 4.6), stripeMat);
       s.rotation.x = -Math.PI / 2;
-      s.position.set(i * 1.05, -0.051, 19.5);
+      s.position.set(i * 1.05, -0.051, 30.7);
       this.root.add(s);
     }
 
     // Smooth asphalt driveway apron connecting East road (Hoang Hoa Tham) into HQ Campus Parking Lot!
     const apron = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.08, 4.8), asphaltMat);
-    apron.position.set(15.7, -0.015, 7.2);
+    apron.position.set(26.9, -0.015, 7.2);
     apron.receiveShadow = true;
     this.root.add(apron);
 
@@ -689,12 +696,12 @@ export class VungTauCity {
 
     // Full-scale boulevard street lamps (height ~4.55u) with warm glowing fixtures & road light pools
     const lampSpots = [
-      [-13.8, 15.8, 0], [14.8, 15.8, 0],
-      [-12.5, 23.2, Math.PI], [12.5, 23.2, Math.PI],
-      [-28, 23.2, Math.PI], [28, 23.2, Math.PI],
-      [15.8, -11, Math.PI / 2], [15.8, 1.0, Math.PI / 2],
-      [-15.8, -11, -Math.PI / 2], [-15.8, 4, -Math.PI / 2],
-      [-10, -15.8, Math.PI], [10, -15.8, Math.PI],
+      [-19.5, 27.0, 0], [-7.5, 27.0, 0], [8.5, 27.0, 0], [20.5, 27.0, 0],
+      [-20.0, 34.4, Math.PI], [0, 34.4, Math.PI], [20.0, 34.4, Math.PI],
+      [-39.0, 34.4, Math.PI], [39.0, 34.4, Math.PI],
+      [27.0, -18.0, Math.PI / 2], [27.0, -2.5, Math.PI / 2], [27.0, 16.5, Math.PI / 2],
+      [-27.0, -18.0, -Math.PI / 2], [-27.0, -2.0, -Math.PI / 2], [-27.0, 15.0, -Math.PI / 2],
+      [-16.0, -27.0, Math.PI], [0, -27.0, Math.PI], [16.0, -27.0, Math.PI],
     ];
     for (const [lx, lz, rot] of lampSpots) {
       const lamp = cloneCityAsset('city-roads/light-curved', 1.0);
@@ -750,47 +757,51 @@ export class VungTauCity {
       }
     };
 
-    // 5 neighboring city blocks neatly framed by the boulevard grid (starting cleanly at +/-22.6)
-    addCityBlock(32.8, 36, 0, -40.6, true);       // North: Le Hong Phong Skyline Block
-    addCityBlock(34, 32.8, 39.6, 0, true);        // East: Hoang Hoa Tham Seaside Cafe & Villas
-    addCityBlock(34, 32.8, -39.6, 0, true);       // West: Ha Long Hillside Villas & Boutique Hotels
-    addCityBlock(34, 36, 39.6, -40.6, true);      // North-East Hotel District
-    addCityBlock(34, 36, -39.6, -40.6, true);     // North-West Commercial Quarter
+    // 5 neighboring city blocks neatly framed by the expanded boulevard grid (starting cleanly at +/-33.8)
+    addCityBlock(55.2, 36, 0, -51.8, true);       // North: Le Hong Phong Skyline Block
+    addCityBlock(34, 55.2, 50.8, 0, true);        // East: Hoang Hoa Tham Seaside Cafe & Villas
+    addCityBlock(34, 55.2, -50.8, 0, true);       // West: Ha Long Hillside Villas & Boutique Hotels
+    addCityBlock(34, 36, 50.8, -51.8, true);      // North-East Hotel District
+    addCityBlock(34, 36, -50.8, -51.8, true);     // North-West Commercial Quarter
 
     // True 1:1 architectural-scale Vung Tau buildings (spaced cleanly with zero overlaps!)
     // Tallest towers strictly on North / Far backdrop; low-rise coastal villas/cafes on SE foreground!
     const placements = [
       // North Skyline (Le Hong Phong beachfront hotel corridor)
-      { key: 'city-commercial/building-skyscraper-a', x: -11.0, z: -31.5, rot: 0, sc: 1.0 },
-      { key: 'city-commercial/building-g', x: 0.0, z: -30.5, rot: 0, sc: 1.05 },
-      { key: 'city-commercial/building-skyscraper-c', x: 11.0, z: -31.5, rot: 0, sc: 0.94 },
-      { key: 'city-commercial/building-b', x: -6.5, z: -45.5, rot: 0, sc: 1.05 },
-      { key: 'city-commercial/building-h', x: 6.5, z: -45.5, rot: 0, sc: 1.05 },
+      { key: 'city-commercial/building-skyscraper-a', x: -12.0, z: -42.7, rot: 0, sc: 1.0 },
+      { key: 'city-commercial/building-g', x: 0.0, z: -41.7, rot: 0, sc: 1.05 },
+      { key: 'city-commercial/building-skyscraper-c', x: 11.0, z: -42.7, rot: 0, sc: 0.94 },
+      { key: 'city-commercial/building-b', x: -21.5, z: -43.5, rot: 0, sc: 1.0 },
+      { key: 'city-commercial/building-e', x: 21.5, z: -43.0, rot: 0, sc: 1.0 },
+      { key: 'city-commercial/building-b', x: -8.5, z: -56.7, rot: 0, sc: 1.05 },
+      { key: 'city-commercial/building-h', x: 8.5, z: -56.7, rot: 0, sc: 1.05 },
 
       // North-East Hotel & Tech Quarter
-      { key: 'city-commercial/building-b', x: 30.5, z: -30.5, rot: -Math.PI / 2, sc: 1.04 },
-      { key: 'city-commercial/building-g', x: 43.0, z: -31.0, rot: 0, sc: 1.02 },
-      { key: 'city-commercial/building-h', x: 31.5, z: -44.5, rot: 0, sc: 1.02 },
-      { key: 'city-suburban/building-type-e', x: 44.0, z: -44.5, rot: 0, sc: 1.0 },
+      { key: 'city-commercial/building-b', x: 41.7, z: -41.7, rot: -Math.PI / 2, sc: 1.04 },
+      { key: 'city-commercial/building-g', x: 54.2, z: -42.2, rot: 0, sc: 1.02 },
+      { key: 'city-commercial/building-h', x: 42.7, z: -55.7, rot: 0, sc: 1.02 },
+      { key: 'city-suburban/building-type-e', x: 55.2, z: -55.7, rot: 0, sc: 1.0 },
 
       // East Coastal Cafe & Boutique Villas (along Hoang Hoa Tham — modest height keeps SE camera clear!)
-      { key: 'city-commercial/building-e', x: 31.2, z: -10.2, rot: -Math.PI / 2, sc: 0.95 },
-      { key: 'city-suburban/building-type-c', x: 31.2, z: 1.2, rot: -Math.PI / 2, sc: 0.98 },
-      { key: 'city-suburban/building-type-g', x: 31.2, z: 11.2, rot: -Math.PI / 2, sc: 0.96 },
-      { key: 'city-commercial/building-a', x: 44.5, z: -7.5, rot: -Math.PI / 2, sc: 1.0 },
-      { key: 'city-suburban/building-type-a', x: 44.5, z: 6.8, rot: -Math.PI / 2, sc: 1.0 },
+      { key: 'city-commercial/building-e', x: 42.4, z: -10.2, rot: -Math.PI / 2, sc: 0.95 },
+      { key: 'city-suburban/building-type-c', x: 42.4, z: 1.2, rot: -Math.PI / 2, sc: 0.98 },
+      { key: 'city-suburban/building-type-g', x: 42.4, z: 11.8, rot: -Math.PI / 2, sc: 0.96 },
+      { key: 'city-suburban/building-type-a', x: 42.4, z: -20.5, rot: -Math.PI / 2, sc: 0.96 },
+      { key: 'city-commercial/building-a', x: 55.7, z: -7.5, rot: -Math.PI / 2, sc: 1.0 },
+      { key: 'city-suburban/building-type-a', x: 55.7, z: 7.8, rot: -Math.PI / 2, sc: 1.0 },
 
       // West Hillside Residential & Boutique Quarter (along Ha Long near Nui Nho)
-      { key: 'city-commercial/building-h', x: -30.8, z: -10.4, rot: Math.PI / 2, sc: 1.0 },
-      { key: 'city-suburban/building-type-e', x: -30.8, z: 0.6, rot: Math.PI / 2, sc: 1.0 },
-      { key: 'city-suburban/building-type-a', x: -30.8, z: 11.0, rot: Math.PI / 2, sc: 1.0 },
-      { key: 'city-commercial/building-c', x: -44.0, z: -8.5, rot: Math.PI / 2, sc: 1.02 },
-      { key: 'city-suburban/building-type-g', x: -44.0, z: 5.5, rot: Math.PI / 2, sc: 1.0 },
+      { key: 'city-commercial/building-h', x: -42.0, z: -10.4, rot: Math.PI / 2, sc: 1.0 },
+      { key: 'city-suburban/building-type-e', x: -42.0, z: 0.6, rot: Math.PI / 2, sc: 1.0 },
+      { key: 'city-suburban/building-type-a', x: -42.0, z: 11.0, rot: Math.PI / 2, sc: 1.0 },
+      { key: 'city-suburban/building-type-c', x: -42.0, z: -20.8, rot: Math.PI / 2, sc: 0.98 },
+      { key: 'city-commercial/building-c', x: -55.2, z: -8.5, rot: Math.PI / 2, sc: 1.02 },
+      { key: 'city-suburban/building-type-g', x: -55.2, z: 6.5, rot: Math.PI / 2, sc: 1.0 },
 
       // North-West Commercial Quarter
-      { key: 'city-commercial/building-a', x: -30.5, z: -30.5, rot: 0, sc: 1.04 },
-      { key: 'city-commercial/building-skyscraper-a', x: -43.5, z: -32.0, rot: 0, sc: 0.9 },
-      { key: 'city-commercial/building-e', x: -31.5, z: -44.5, rot: 0, sc: 0.98 },
+      { key: 'city-commercial/building-a', x: -41.7, z: -41.7, rot: 0, sc: 1.04 },
+      { key: 'city-commercial/building-skyscraper-a', x: -54.7, z: -43.2, rot: 0, sc: 0.9 },
+      { key: 'city-commercial/building-e', x: -42.7, z: -55.7, rot: 0, sc: 0.98 },
     ];
 
     // Subtle warm lit hotel & apartment windows for surrounding Vung Tau skyline at Sunset/Night
@@ -848,11 +859,11 @@ export class VungTauCity {
 
     // Lush full-scale tropical boulevard shade trees lining the outer sidewalks & courtyards
     const tropicalSpots = [
-      [-14.5, -24.5, 0.95], [-5.5, -24.5, 1.02], [5.5, -24.5, 0.92], [14.5, -24.5, 1.0],
-      [24.5, -14.5, 0.94], [24.5, -4.5, 0.88], [24.5, 6.2, 0.92], [24.5, 14.5, 0.96],
-      [-24.5, -14.5, 0.98], [-24.5, -4.8, 0.94], [-24.5, 5.8, 0.92], [-24.5, 14.5, 0.96],
-      [38.0, 12.8, 1.08], [38.0, -14.0, 1.05], [-38.0, 12.8, 1.06], [-38.0, -14.0, 1.05],
-      [37.0, -24.8, 0.98], [-37.0, -24.8, 0.98],
+      [-21.0, -35.7, 0.96], [-8.5, -35.7, 1.02], [6.5, -35.7, 0.92], [19.5, -35.7, 1.0],
+      [35.7, -21.0, 0.94], [35.7, -5.0, 0.88], [35.7, 6.2, 0.92], [35.7, 19.5, 0.96],
+      [-35.7, -21.0, 0.98], [-35.7, -4.8, 0.94], [-35.7, 5.8, 0.92], [-35.7, 19.5, 0.96],
+      [49.2, 16.5, 1.08], [49.2, -16.5, 1.05], [-49.2, 16.5, 1.06], [-49.2, -16.5, 1.05],
+      [48.2, -36.0, 0.98], [-48.2, -36.0, 0.98],
     ];
     tropicalSpots.forEach(([tx, tz, sc], i) => {
       const tree = createTropicalTree(sc, i);
@@ -864,11 +875,11 @@ export class VungTauCity {
     // Parked neighborhood cars sitting cleanly on paved concrete curbside parking bays (zero grass/tree clipping!)
     const bayMat = new THREE.MeshStandardMaterial({ color: '#c4beb3', roughness: 0.88 });
     const parkedCars = [
-      { key: 'car/sedan', x: 24.4, z: -15.2, rot: 0, padW: 2.8, padD: 3.8 },
-      { key: 'car/suv', x: 24.4, z: 1.0, rot: Math.PI, padW: 2.8, padD: 3.8 },
-      { key: 'car/hatchback-sports', x: -24.4, z: 0.4, rot: 0, padW: 2.8, padD: 3.8 },
-      { key: 'car/taxi', x: -24.4, z: 15.2, rot: Math.PI, padW: 2.8, padD: 3.8 },
-      { key: 'car/van', x: -6.8, z: -24.2, rot: Math.PI / 2, padW: 3.8, padD: 2.8 },
+      { key: 'car/sedan', x: 35.6, z: -15.2, rot: 0, padW: 2.8, padD: 3.8 },
+      { key: 'car/suv', x: 35.6, z: 1.0, rot: Math.PI, padW: 2.8, padD: 3.8 },
+      { key: 'car/hatchback-sports', x: -35.6, z: 0.4, rot: 0, padW: 2.8, padD: 3.8 },
+      { key: 'car/taxi', x: -35.6, z: 15.2, rot: Math.PI, padW: 2.8, padD: 3.8 },
+      { key: 'car/van', x: -6.8, z: -35.4, rot: Math.PI / 2, padW: 3.8, padD: 2.8 },
     ];
     for (const pc of parkedCars) {
       const bay = new THREE.Mesh(new THREE.BoxGeometry(pc.padW, 0.04, pc.padD), bayMat);
@@ -888,15 +899,15 @@ export class VungTauCity {
   buildCoastalPropsAndLandmark() {
     // 1. Vung Tau Lighthouse on Nui Nho rocky headland (South-West promontory overlooking Bai Sau)
     this.lighthouse = createVungTauLighthouse();
-    this.lighthouse.position.set(-43, -0.7, 36);
+    this.lighthouse.position.set(-54.2, -0.7, 47.2);
     this.lighthouse.scale.setScalar(1.22);
     this.root.add(this.lighthouse);
 
     // 2. Signature Coconut Palm Promenade along Cong Vien Bai Sau (on elevated park boardwalk!)
     const palmSpots = [
-      [-32, 26.0, 1.12, 0.14], [-25, 25.8, 1.04, -0.15], [-15.5, 26.2, 1.16, 0.12],
-      [-7.0, 26.0, 1.08, -0.14], [7.0, 26.0, 1.14, 0.14], [13.5, 26.2, 1.05, -0.10],
-      [27.5, 25.8, 1.12, 0.15], [36.0, 26.1, 1.02, -0.14], [44.0, 26.0, 1.08, 0.12],
+      [-43, 37.2, 1.12, 0.14], [-34, 37.0, 1.04, -0.15], [-21.5, 37.4, 1.16, 0.12],
+      [-10.5, 37.2, 1.08, -0.14], [9.5, 37.2, 1.14, 0.14], [19.5, 37.4, 1.05, -0.10],
+      [38.5, 37.0, 1.12, 0.15], [47.5, 37.3, 1.02, -0.14], [56.0, 37.2, 1.08, 0.12],
     ];
     for (const [px, pz, sc, lean] of palmSpots) {
       const palm = createPalmTree(sc, lean);
@@ -907,15 +918,15 @@ export class VungTauCity {
     }
 
     // Coastal park benches facing the turquoise ocean along the boardwalk
-    for (const bx of [-11.5, -5.0, 5.0, 11.5, 29.0]) {
+    for (const bx of [-16.0, -7.0, 7.0, 16.0, 40.0]) {
       const bench = createParkBench();
-      bench.position.set(bx, 0.04, 27.6);
+      bench.position.set(bx, 0.04, 38.8);
       this.root.add(bench);
     }
 
     // 3. Beach Parasols & Sun Loungers down on the Lower Golden Sand Beach (y = -0.60!)
     const beachSpots = [
-      [-26, 35.2], [-14, 35.8], [-5, 34.8], [6, 35.5], [15, 34.9], [26, 35.6], [36, 35.0],
+      [-35, 46.4], [-21, 47.0], [-8, 46.0], [7, 46.7], [19, 46.1], [33, 46.8], [46, 46.2],
     ];
     const loungerMat = new THREE.MeshStandardMaterial({ color: '#fffcf7', roughness: 0.7 });
     const woodMat = new THREE.MeshStandardMaterial({ color: '#b48252', roughness: 0.75 });
@@ -928,7 +939,6 @@ export class VungTauCity {
       for (const ox of [-0.95, 0.95]) {
         const bed = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.16, 1.48), woodMat);
         bed.position.set(bx + ox, -0.52, bz + 0.65);
-        bed.castShadow = true;
         this.root.add(bed);
         const cushion = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.08, 1.32), loungerMat);
         cushion.position.set(bx + ox, -0.42, bz + 0.65);
@@ -938,11 +948,11 @@ export class VungTauCity {
 
     // 4. Authentic Vietnamese Street Signs for Vung Tau
     const signThuyVan = createStreetSignPost('Đ. THÙY VÂN', 'BÃI SAU · TP. VŨNG TÀU', '#0f5132');
-    signThuyVan.position.set(-14.2, 0.02, 16.0);
+    signThuyVan.position.set(-25.4, 0.02, 27.2);
     this.root.add(signThuyVan);
 
     const signHoangHoaTham = createStreetSignPost('Đ. HOÀNG HOA THÁM', 'TRUNG TÂM VŨNG TÀU', '#1d4ed8');
-    signHoangHoaTham.position.set(15.9, 0.02, 14.4);
+    signHoangHoaTham.position.set(27.1, 0.02, 25.6);
     signHoangHoaTham.rotation.y = -Math.PI / 4;
     this.root.add(signHoangHoaTham);
   }
@@ -950,13 +960,13 @@ export class VungTauCity {
   buildInteractivePropertyHits() {
     // Invisible raycast hitboxes + exact roof anchor coordinates for all 7 interactive Vung Tau properties!
     const hitSpecs = {
-      prop_beachbar:   { x: 19.2, z: 26.0, w: 6.4, h: 4.0, d: 4.8, topY: 3.4 },
-      prop_cafe:       { x: 31.2, z: -10.2, w: 8.6, h: 6.8, d: 10.2, topY: 6.4 },
-      prop_villa:      { x: -30.8, z: 11.0, w: 7.4, h: 5.8, d: 8.2, topY: 5.5 },
-      prop_lighthouse: { x: -43.0, z: 36.0, w: 14.0, h: 19.5, d: 14.0, topY: 19.5 },
-      prop_cowork:     { x: -30.8, z: -10.4, w: 7.4, h: 9.2, d: 7.4, topY: 8.8 },
-      prop_hotel:      { x: 0.0, z: -30.5, w: 7.8, h: 12.2, d: 7.6, topY: 11.8 },
-      prop_tower:      { x: 11.0, z: -31.5, w: 8.2, h: 23.5, d: 8.2, topY: 23.0 },
+      prop_beachbar:   { x: 30.4, z: 37.2, w: 6.4, h: 4.0, d: 4.8, topY: 3.4 },
+      prop_cafe:       { x: 42.4, z: -10.2, w: 8.6, h: 6.8, d: 10.2, topY: 6.4 },
+      prop_villa:      { x: -42.0, z: 11.0, w: 7.4, h: 5.8, d: 8.2, topY: 5.5 },
+      prop_lighthouse: { x: -54.2, z: 47.2, w: 14.0, h: 19.5, d: 14.0, topY: 19.5 },
+      prop_cowork:     { x: -42.0, z: -10.4, w: 7.4, h: 9.2, d: 7.4, topY: 8.8 },
+      prop_hotel:      { x: 0.0, z: -41.7, w: 7.8, h: 12.2, d: 7.6, topY: 11.8 },
+      prop_tower:      { x: 11.0, z: -42.7, w: 8.2, h: 23.5, d: 8.2, topY: 23.0 },
     };
 
     const hitMat = new THREE.MeshBasicMaterial({ visible: false });
@@ -968,6 +978,17 @@ export class VungTauCity {
       box.userData.propertyId = id;
       this.propertyHitGroup.add(box);
       this.propertyAnchors.set(id, { x: sp.x, y: sp.topY, z: sp.z });
+    }
+
+    // Interactive raycast hitboxes + pin anchors for all 6 Mega Developable Land Plots!
+    for (const pid of LAND_PLOT_ORDER) {
+      const lp = LAND_PLOTS[pid];
+      if (!lp) continue;
+      const box = new THREE.Mesh(new THREE.BoxGeometry(lp.w, 16, lp.d), hitMat);
+      box.position.set(lp.x, 7.5, lp.z);
+      box.userData.landPlotId = pid;
+      this.landPlotHitGroup.add(box);
+      this.landPlotAnchors.set(pid, { x: lp.x, y: 12.5, z: lp.z });
     }
   }
 
@@ -1027,13 +1048,13 @@ export class VungTauCity {
         new THREE.BoxGeometry(4.8, 0.08, 3.2),
         new THREE.MeshStandardMaterial({ color: '#cbbba2', roughness: 0.9 }),
       );
-      plot.position.set(19.2, 0.06, 26.0);
+      plot.position.set(30.4, 0.06, 37.2);
       plot.userData.propertyId = 'prop_beachbar';
       this.propertyUpgradeGroup.add(plot);
-      addForSalePost(19.2, 25.4, 0, 'prop_beachbar');
+      addForSalePost(30.4, 36.6, 0, 'prop_beachbar');
     } else {
       const g = new THREE.Group();
-      g.position.set(19.2, 0.04, 26.0);
+      g.position.set(30.4, 0.04, 37.2);
       const woodMat = new THREE.MeshStandardMaterial({ color: '#a87648', roughness: 0.72 });
       const tealMat = new THREE.MeshStandardMaterial({ color: '#0d9488', roughness: 0.55 });
       const creamMat = new THREE.MeshStandardMaterial({ color: '#fafaf9', roughness: 0.65 });
@@ -1088,91 +1109,91 @@ export class VungTauCity {
       }
       g.traverse((o) => { o.userData.propertyId = 'prop_beachbar'; });
       this.propertyUpgradeGroup.add(g);
-      addBrandSign(19.2, 3.25, 26.85, 3.2, 0.8, 'THIRD’S BEACH BAR', `LV.${barLvl} · BÃI SAU`, '#0f766e', '#fef08a', 0, 'prop_beachbar');
+      addBrandSign(30.4, 3.25, 38.05, 3.2, 0.8, 'THIRD’S BEACH BAR', `LV.${barLvl} · BÃI SAU`, '#0f766e', '#fef08a', 0, 'prop_beachbar');
     }
 
-    // 2. Café Biển Hoàng Hoa Thám (prop_cafe at x: 31.2, z: -10.2)
+    // 2. Café Biển Hoàng Hoa Thám (prop_cafe at x: 42.4, z: -10.2)
     const cafeLvl = props.prop_cafe || 0;
     if (cafeLvl === 0) {
-      addForSalePost(26.0, -10.2, -Math.PI / 2, 'prop_cafe');
+      addForSalePost(37.2, -10.2, -Math.PI / 2, 'prop_cafe');
     } else {
       // Outdoor sidewalk café terrace with amber umbrellas facing Hoang Hoa Tham
       const deckMat = new THREE.MeshStandardMaterial({ color: '#b48252', roughness: 0.75 });
       const umbMat = new THREE.MeshStandardMaterial({ color: '#d97706', roughness: 0.58 });
       const patio = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.08, 6.2), deckMat);
-      patio.position.set(26.7, 0.06, -10.2);
+      patio.position.set(37.9, 0.06, -10.2);
       patio.userData.propertyId = 'prop_cafe';
       this.propertyUpgradeGroup.add(patio);
       for (const uz of (cafeLvl >= 2 ? [-12.0, -10.2, -8.4] : [-11.3, -9.1])) {
         const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 2.0, 6), deckMat);
-        pole.position.set(26.6, 1.05, uz);
+        pole.position.set(37.8, 1.05, uz);
         const umb = new THREE.Mesh(new THREE.ConeGeometry(0.95, 0.36, 8), umbMat);
-        umb.position.set(26.6, 2.1, uz);
+        umb.position.set(37.8, 2.1, uz);
         umb.castShadow = true;
         umb.userData.propertyId = 'prop_cafe';
         this.propertyUpgradeGroup.add(pole, umb);
       }
-      addBrandSign(28.0, 6.1, -10.2, 3.8, 0.9, 'THIRD’S CAFÉ', `LV.${cafeLvl} · HOÀNG HOA THÁM`, '#92400e', '#fde68a', -Math.PI / 2, 'prop_cafe');
+      addBrandSign(39.2, 6.1, -10.2, 3.8, 0.9, 'THIRD’S CAFÉ', `LV.${cafeLvl} · HOÀNG HOA THÁM`, '#92400e', '#fde68a', -Math.PI / 2, 'prop_cafe');
     }
 
-    // 3. Villa Homestay Hạ Long (prop_villa at x: -30.8, z: 11.0)
+    // 3. Villa Homestay Hạ Long (prop_villa at x: -42.0, z: 11.0)
     const villaLvl = props.prop_villa || 0;
     if (villaLvl === 0) {
-      addForSalePost(-26.0, 11.0, Math.PI / 2, 'prop_villa');
+      addForSalePost(-37.2, 11.0, Math.PI / 2, 'prop_villa');
     } else {
       // Resort turquoise mini swimming pool in front courtyard of Villa!
       const rim = new THREE.Mesh(
         new THREE.BoxGeometry(3.2, 0.24, 4.4),
         new THREE.MeshStandardMaterial({ color: '#f1ede6', roughness: 0.78 }),
       );
-      rim.position.set(-26.2, 0.14, 11.0);
+      rim.position.set(-37.4, 0.14, 11.0);
       rim.userData.propertyId = 'prop_villa';
       const water = new THREE.Mesh(
         new THREE.BoxGeometry(2.7, 0.14, 3.9),
         new THREE.MeshStandardMaterial({ color: '#38bdf8', roughness: 0.15, metalness: 0.15 }),
       );
-      water.position.set(-26.2, 0.22, 11.0);
+      water.position.set(-37.4, 0.22, 11.0);
       water.userData.propertyId = 'prop_villa';
       this.propertyUpgradeGroup.add(rim, water);
-      addBrandSign(-27.4, 5.4, 11.0, 3.6, 0.85, 'THIRD’S VILLA', `LV.${villaLvl} · HOMESTAY BIỂN`, '#166534', '#bbf7d0', Math.PI / 2, 'prop_villa');
+      addBrandSign(-38.6, 5.4, 11.0, 3.6, 0.85, 'THIRD’S VILLA', `LV.${villaLvl} · HOMESTAY BIỂN`, '#166534', '#bbf7d0', Math.PI / 2, 'prop_villa');
     }
 
-    // 4. Chi nhánh Tech Lab Hạ Long (prop_cowork at x: -30.8, z: -10.4)
+    // 4. Chi nhánh Tech Lab Hạ Long (prop_cowork at x: -42.0, z: -10.4)
     const labLvl = props.prop_cowork || 0;
     if (labLvl === 0) {
-      addForSalePost(-26.0, -10.4, Math.PI / 2, 'prop_cowork');
+      addForSalePost(-37.2, -10.4, Math.PI / 2, 'prop_cowork');
     } else {
-      addBrandSign(-27.6, 8.6, -10.4, 4.0, 0.95, 'THIRD’S LAB', `LV.${labLvl} · R&D & COWORKING`, '#5b21b6', '#ddd6fe', Math.PI / 2, 'prop_cowork');
+      addBrandSign(-38.8, 8.6, -10.4, 4.0, 0.95, 'THIRD’S LAB', `LV.${labLvl} · R&D & COWORKING`, '#5b21b6', '#ddd6fe', Math.PI / 2, 'prop_cowork');
       if (labLvl >= 2) {
         const dish = new THREE.Mesh(
           new THREE.CylinderGeometry(0.9, 0.2, 0.45, 12),
           new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.35, metalness: 0.4 }),
         );
-        dish.position.set(-30.8, 8.7, -10.4);
+        dish.position.set(-42.0, 8.7, -10.4);
         dish.rotation.z = -0.35;
         this.propertyUpgradeGroup.add(dish);
       }
     }
 
-    // 5. Khách sạn Biển Lê Hồng Phong (prop_hotel at x: 0.0, z: -30.5)
+    // 5. Khách sạn Biển Lê Hồng Phong (prop_hotel at x: 0.0, z: -41.7)
     const hotelLvl = props.prop_hotel || 0;
     if (hotelLvl === 0) {
-      addForSalePost(0.0, -25.8, 0, 'prop_hotel');
+      addForSalePost(0.0, -37.0, 0, 'prop_hotel');
     } else {
       // VIP red-carpet awning entrance + glowing rooftop hotel sign
       const carpet = new THREE.Mesh(
         new THREE.BoxGeometry(2.2, 0.05, 4.0),
         new THREE.MeshStandardMaterial({ color: '#be123c', roughness: 0.75 }),
       );
-      carpet.position.set(0.0, 0.055, -26.2);
+      carpet.position.set(0.0, 0.055, -37.4);
       this.propertyUpgradeGroup.add(carpet);
-      addBrandSign(0.0, 11.5, -27.2, 5.2, 1.15, 'THIRD’S HOTEL', `LV.${hotelLvl} · 4 SAO VŨNG TÀU`, '#9f1239', '#fecdd3', 0, 'prop_hotel');
+      addBrandSign(0.0, 11.5, -38.4, 5.2, 1.15, 'THIRD’S HOTEL', `LV.${hotelLvl} · 4 SAO VŨNG TÀU`, '#9f1239', '#fecdd3', 0, 'prop_hotel');
     }
 
-    // 6. Tháp Tài chính Vũng Tàu (prop_tower at x: 11.0, z: -31.5)
+    // 6. Tháp Tài chính Vũng Tàu (prop_tower at x: 11.0, z: -42.7)
     const towerLvl = props.prop_tower || 0;
     if (towerLvl === 0) {
-      addForSalePost(11.0, -26.2, 0, 'prop_tower');
+      addForSalePost(11.0, -37.4, 0, 'prop_tower');
     } else {
       // Giant illuminated corporate crown sign + skyline LED accent ring on top of tallest tower!
       const ringMat = new THREE.MeshStandardMaterial({
@@ -1180,20 +1201,341 @@ export class VungTauCity {
       });
       this.propertyGlowMats.push(ringMat);
       const crownRing = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.45, 7.6), ringMat);
-      crownRing.position.set(11.0, 21.8, -31.5);
+      crownRing.position.set(11.0, 21.8, -42.7);
       this.propertyUpgradeGroup.add(crownRing);
-      addBrandSign(11.0, 23.0, -27.7, 6.2, 1.35, 'THIRD’S CORP', `LV.${towerLvl} · VŨNG TÀU TOWER`, '#0c4a6e', '#7dd3fc', 0, 'prop_tower');
+      addBrandSign(11.0, 23.0, -38.9, 6.2, 1.35, 'THIRD’S CORP', `LV.${towerLvl} · VŨNG TÀU TOWER`, '#0c4a6e', '#7dd3fc', 0, 'prop_tower');
     }
 
-    // 7. Tài trợ Hải đăng Vũng Tàu (prop_lighthouse at x: -43, z: 36)
+    // 7. Tài trợ Hải đăng Vũng Tàu (prop_lighthouse at x: -54.2, z: 47.2)
     const lhLvl = props.prop_lighthouse || 0;
     if (this.lighthouse?.userData?.baseSign) {
       this.lighthouse.userData.baseSign.visible = lhLvl === 0;
     }
     if (lhLvl > 0) {
-      addBrandSign(-42.0, 5.8, 41.1, 4.8, 1.45, 'THIRD’S · HẢI ĐĂNG', `LV.${lhLvl} · TÀI TRỢ DU LỊCH`, '#1e3a8a', '#fde047', 0, 'prop_lighthouse');
+      addBrandSign(-53.2, 5.8, 52.3, 4.8, 1.45, 'THIRD’S · HẢI ĐĂNG', `LV.${lhLvl} · TÀI TRỢ DU LỊCH`, '#1e3a8a', '#fde047', 0, 'prop_lighthouse');
     }
     this.syncLighthouseBeam(lhLvl);
+
+    // 8. Build all 6 Mega Developable Vung Tau Land Plots (Empty investment pads OR live 3D Landmarks!)
+    this.syncLandPlots(state, glowInt);
+  }
+
+  syncLandPlots(state, glowInt = 0.4) {
+    this.ferrisWheels = [];
+    this.spinLandmarks = [];
+    const plots = state?.landPlots || {};
+    const whiteMat = new THREE.MeshStandardMaterial({ color: '#f1f5f9', roughness: 0.55 });
+    const slateMat = new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.5, metalness: 0.35 });
+    const glassBlue = new THREE.MeshStandardMaterial({
+      color: '#38bdf8', emissive: '#0284c7', emissiveIntensity: glowInt * 0.65, roughness: 0.15, metalness: 0.25, transparent: true, opacity: 0.85,
+    });
+    this.propertyGlowMats.push(glassBlue);
+    const goldMat = new THREE.MeshStandardMaterial({
+      color: '#facc15', emissive: '#f59e0b', emissiveIntensity: glowInt * 0.75, roughness: 0.3,
+    });
+    this.propertyGlowMats.push(goldMat);
+    const woodMat = new THREE.MeshStandardMaterial({ color: '#9a6b42', roughness: 0.78 });
+    const greenMat = new THREE.MeshStandardMaterial({ color: '#16a34a', roughness: 0.85 });
+
+    for (const pid of LAND_PLOT_ORDER) {
+      const lp = LAND_PLOTS[pid];
+      if (!lp) continue;
+      const stPlot = plots[pid];
+      const bpId = stPlot?.blueprint || null;
+      const lvl = stPlot?.level || 0;
+      const isWaterPlot = pid === 'plot_marina';
+      const baseY = isWaterPlot ? -0.78 : (pid === 'plot_east_beach' ? -0.58 : 0.04);
+
+      const g = new THREE.Group();
+      g.position.set(lp.x, baseY, lp.z);
+
+      // Foundation pad (wooden pier deck on ocean for Marina, paved plaza elsewhere!)
+      const padMat = isWaterPlot ? woodMat : this.paverMat;
+      const pad = new THREE.Mesh(new THREE.BoxGeometry(lp.w, isWaterPlot ? 0.36 : 0.18, lp.d), padMat);
+      pad.position.y = isWaterPlot ? 0.18 : 0.09;
+      pad.receiveShadow = true;
+      g.add(pad);
+
+      if (!bpId || lvl <= 0) {
+        // Undeveloped Mega Land Plot: crisp golden investment boundary + glowing corner beacons + investment billboard!
+        const borderH = 0.26;
+        const bMat = new THREE.MeshStandardMaterial({
+          color: lp.color, emissive: lp.color, emissiveIntensity: glowInt * 0.55, roughness: 0.4,
+        });
+        this.propertyGlowMats.push(bMat);
+        for (const [bx, bz, bw, bd] of [
+          [0, -lp.d / 2 + 0.3, lp.w - 0.6, 0.35],
+          [0, lp.d / 2 - 0.3, lp.w - 0.6, 0.35],
+          [-lp.w / 2 + 0.3, 0, 0.35, lp.d - 0.6],
+          [lp.w / 2 - 0.3, 0, 0.35, lp.d - 0.6],
+        ]) {
+          const bar = new THREE.Mesh(new THREE.BoxGeometry(bw, borderH, bd), bMat);
+          bar.position.set(bx, 0.32, bz);
+          g.add(bar);
+        }
+        // Investment Billboard Sign
+        const tex = makeSignTexture(`LÔ ĐẤT · ${lp.badge}`, 'NHẤP ĐỂ ĐẦU TƯ & XÂY DỰNG', '#1e293b', '#fde047');
+        const sMat = new THREE.MeshStandardMaterial({
+          map: tex, emissive: '#ffffff', emissiveMap: tex, emissiveIntensity: Math.max(0.35, glowInt * 0.8), roughness: 0.35,
+        });
+        this.propertyGlowMats.push(sMat);
+        const sign = new THREE.Mesh(new THREE.BoxGeometry(9.2, 2.5, 0.35), sMat);
+        sign.position.set(0, 3.8, 0);
+        g.add(sign);
+        for (const px of [-3.6, 3.6]) {
+          const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.18, 3.6, 8), slateMat);
+          leg.position.set(px, 1.8, 0);
+          g.add(leg);
+        }
+        this.landPlotAnchors.set(pid, { x: lp.x, y: baseY + 6.4, z: lp.z });
+      } else {
+        // DEVELOPED 3D LANDMARK! Scale height impressively by level (Lv.1 -> Lv.5)
+        const bp = lp.blueprints[bpId];
+        const scY = 0.88 + lvl * 0.14;
+        const accentMat = new THREE.MeshStandardMaterial({
+          color: lp.color, emissive: lp.color, emissiveIntensity: Math.max(0.45, glowInt), roughness: 0.25,
+        });
+        this.propertyGlowMats.push(accentMat);
+        let topH = 12;
+
+        if (bpId === 'ferris_park') {
+          // Animated Glowing Ferris Wheel + Seaside Park!
+          const wheelR = 6.2 + lvl * 0.55;
+          const hubY = wheelR + 2.4;
+          for (const sx of [-1.2, 1.2]) {
+            const legA = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.38, hubY + 1.2, 8), whiteMat);
+            legA.position.set(sx, hubY * 0.5, -2.4);
+            legA.rotation.x = 0.24;
+            const legB = legA.clone();
+            legB.position.z = 2.4;
+            legB.rotation.x = -0.24;
+            g.add(legA, legB);
+          }
+          const wheel = new THREE.Group();
+          wheel.position.set(0, hubY, 0);
+          const rim = new THREE.Mesh(new THREE.TorusGeometry(wheelR, 0.28, 10, 32), accentMat);
+          wheel.add(rim);
+          const rim2 = new THREE.Mesh(new THREE.TorusGeometry(wheelR * 0.7, 0.14, 8, 24), goldMat);
+          wheel.add(rim2);
+          for (let i = 0; i < 12; i++) {
+            const a = (i / 12) * Math.PI * 2;
+            const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.14, wheelR * 2, 0.14), whiteMat);
+            spoke.rotation.z = a;
+            wheel.add(spoke);
+            const pod = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.2, 1.3), i % 2 === 0 ? goldMat : glassBlue);
+            pod.position.set(Math.cos(a) * wheelR, Math.sin(a) * wheelR, 0);
+            wheel.add(pod);
+          }
+          g.add(wheel);
+          this.ferrisWheels.push(wheel);
+          topH = hubY + wheelR + 1.5;
+        } else if (bpId === 'beach_resort') {
+          // 5-Star Coastal Resort + Shimmering Infinity Pool!
+          const main = new THREE.Mesh(new THREE.BoxGeometry(14, 5.2 * scY, 6.2), whiteMat);
+          main.position.set(0, 2.6 * scY, -3.2);
+          const glass = new THREE.Mesh(new THREE.BoxGeometry(13.2, 3.8 * scY, 6.4), glassBlue);
+          glass.position.set(0, 2.7 * scY, -3.2);
+          const pool = new THREE.Mesh(new THREE.BoxGeometry(15, 0.32, 5.2), glassBlue);
+          pool.position.set(0, 0.38, 3.5);
+          const roofGlow = new THREE.Mesh(new THREE.BoxGeometry(14.6, 0.45, 6.8), goldMat);
+          roofGlow.position.set(0, 5.2 * scY + 0.25, -3.2);
+          g.add(main, glass, pool, roofGlow);
+          topH = 5.2 * scY + 3;
+        } else if (bpId === 'sea_concert') {
+          // Grand Seaside Concert Stage + Glowing Laser Columns!
+          const stage = new THREE.Mesh(new THREE.BoxGeometry(16, 1.4, 8), slateMat);
+          stage.position.set(0, 0.9, -2);
+          const arch = new THREE.Mesh(new THREE.TorusGeometry(6.8, 0.45, 10, 24, Math.PI), accentMat);
+          arch.position.set(0, 1.5, -2);
+          const screen = new THREE.Mesh(new THREE.BoxGeometry(11, 5.2, 0.4), accentMat);
+          screen.position.set(0, 4.4, -5.2);
+          g.add(stage, arch, screen);
+          for (const bx of [-5.8, 0, 5.8]) {
+            const beam = new THREE.Mesh(
+              new THREE.ConeGeometry(1.4, 15 * scY, 10, 1, true),
+              new THREE.MeshBasicMaterial({ color: bx === 0 ? '#38bdf8' : '#ec4899', transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false }),
+            );
+            beam.position.set(bx, 1.6 + 7.5 * scY, -2);
+            beam.rotation.z = bx * 0.04;
+            g.add(beam);
+          }
+          topH = 12 * scY;
+        } else if (bpId === 'yacht_marina') {
+          // Luxury Wooden Yacht Marina Pier + Docked White Yachts!
+          const club = new THREE.Mesh(new THREE.BoxGeometry(9.5, 3.8 * scY, 5.4), whiteMat);
+          club.position.set(0, 2.0 * scY, -3.2);
+          const crown = new THREE.Mesh(new THREE.BoxGeometry(10.2, 0.42, 6.0), goldMat);
+          crown.position.set(0, 3.9 * scY, -3.2);
+          g.add(club, crown);
+          for (const px of [-7.2, 0, 7.2]) {
+            const finger = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.32, 9.5), woodMat);
+            finger.position.set(px, 0.28, 3.5);
+            g.add(finger);
+          }
+          for (const yx of [-3.6, 3.6]) {
+            const hull = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.0, 6.8), whiteMat);
+            hull.position.set(yx, 0.52, 4.2);
+            const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.1, 3.6), glassBlue);
+            cabin.position.set(yx, 1.45, 3.8);
+            g.add(hull, cabin);
+          }
+          topH = 4.5 * scY + 3.5;
+        } else if (bpId === 'ocean_aquarium') {
+          // Glowing Turquoise Geodesic Ocean Aquarium Dome!
+          const dome = new THREE.Mesh(new THREE.SphereGeometry(7.2, 18, 12, 0, Math.PI * 2, 0, Math.PI / 2), glassBlue);
+          dome.scale.set(1.25, scY, 0.92);
+          dome.position.y = 0.36;
+          const halo = new THREE.Mesh(new THREE.TorusGeometry(7.8, 0.34, 10, 28), accentMat);
+          halo.rotation.x = Math.PI / 2;
+          halo.position.y = 0.55;
+          g.add(dome, halo);
+          topH = 7.2 * scY + 2.5;
+        } else if (bpId === 'night_market') {
+          // Festive Glowing Red-Lantern Seaside Food Street!
+          const redMat = new THREE.MeshStandardMaterial({ color: '#dc2626', emissive: '#ef4444', emissiveIntensity: Math.max(0.45, glowInt) });
+          this.propertyGlowMats.push(redMat);
+          for (let i = 0; i < 6; i++) {
+            const sx = -7.5 + (i % 3) * 7.5;
+            const sz = i < 3 ? -3.0 : 3.0;
+            const stall = new THREE.Mesh(new THREE.BoxGeometry(5.2, 2.6, 3.2), whiteMat);
+            stall.position.set(sx, 1.5, sz);
+            const roof = new THREE.Mesh(new THREE.ConeGeometry(3.8, 1.4, 4), redMat);
+            roof.rotation.y = Math.PI / 4;
+            roof.position.set(sx, 3.5, sz);
+            g.add(stall, roof);
+          }
+          const gate = new THREE.Mesh(new THREE.BoxGeometry(9.5, 0.85, 0.7), goldMat);
+          gate.position.set(0, 5.2, -6.2);
+          g.add(gate);
+          topH = 7.8;
+        } else if (bpId === 'grand_mall' || bpId === 'esports_arena') {
+          const isArena = bpId === 'esports_arena';
+          if (isArena) {
+            const bowl = new THREE.Mesh(new THREE.CylinderGeometry(9.2, 10.2, 5.8 * scY, 20), slateMat);
+            bowl.position.y = 2.9 * scY;
+            const roofDome = new THREE.Mesh(new THREE.SphereGeometry(9.0, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2), whiteMat);
+            roofDome.scale.set(1, 0.48, 1);
+            roofDome.position.y = 5.6 * scY;
+            const ring = new THREE.Mesh(new THREE.TorusGeometry(9.6, 0.42, 10, 28), accentMat);
+            ring.rotation.x = Math.PI / 2;
+            ring.position.y = 5.6 * scY;
+            g.add(bowl, roofDome, ring);
+            topH = 9.5 * scY;
+          } else {
+            const b1 = new THREE.Mesh(new THREE.BoxGeometry(19, 6.2 * scY, 16), whiteMat);
+            b1.position.y = 3.1 * scY;
+            const glassFront = new THREE.Mesh(new THREE.BoxGeometry(17.5, 5.0 * scY, 16.4), glassBlue);
+            glassFront.position.y = 3.2 * scY;
+            const crown = new THREE.Mesh(new THREE.BoxGeometry(19.6, 0.6, 16.6), goldMat);
+            crown.position.y = 6.2 * scY + 0.3;
+            g.add(b1, glassFront, crown);
+            topH = 6.2 * scY + 3.5;
+          }
+        } else if (bpId === 'ai_datacenter') {
+          for (const bx of [-5.5, 5.5]) {
+            const hall = new THREE.Mesh(new THREE.BoxGeometry(9.2, 5.5 * scY, 16), slateMat);
+            hall.position.set(bx, 2.75 * scY, 0);
+            const strip = new THREE.Mesh(new THREE.BoxGeometry(9.5, 0.45, 16.2), glassBlue);
+            strip.position.set(bx, 4.4 * scY, 0);
+            g.add(hall, strip);
+          }
+          const core = new THREE.Mesh(new THREE.CylinderGeometry(2.4, 2.8, 9.5 * scY, 12), glassBlue);
+          core.position.y = 4.75 * scY;
+          g.add(core);
+          topH = 9.8 * scY + 2;
+        } else if (bpId === 'observatory') {
+          const base = new THREE.Mesh(new THREE.CylinderGeometry(6.2, 7.6, 5.8 * scY, 16), whiteMat);
+          base.position.y = 2.9 * scY;
+          const dome = new THREE.Mesh(new THREE.SphereGeometry(6.2, 16, 12, 0, Math.PI * 2, 0, Math.PI / 2), whiteMat);
+          dome.position.y = 5.8 * scY;
+          const beam = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.28, 0.9, 18, 10, 1, true),
+            new THREE.MeshBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0.24, side: THREE.DoubleSide, depthWrite: false }),
+          );
+          beam.position.set(2.8, 5.8 * scY + 9, 0);
+          beam.rotation.z = -0.32;
+          g.add(base, dome, beam);
+          topH = 12 * scY + 2;
+        } else if (bpId === 'golf_club') {
+          const turf = new THREE.Mesh(new THREE.BoxGeometry(20, 0.35, 20), greenMat);
+          turf.position.y = 0.32;
+          const bunker = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 3.6, 0.24, 12), new THREE.MeshStandardMaterial({ color: '#f0d7a0', roughness: 0.9 }));
+          bunker.position.set(4.5, 0.42, 4.5);
+          const club = new THREE.Mesh(new THREE.BoxGeometry(9.5, 3.8 * scY, 6.2), whiteMat);
+          club.position.set(-4.2, 2.0 * scY, -5.2);
+          const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 4.6, 6), whiteMat);
+          pole.position.set(4.2, 2.5, -2.5);
+          const flag = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.9, 0.08), new THREE.MeshStandardMaterial({ color: '#ef4444' }));
+          flag.position.set(5.0, 4.3, -2.5);
+          g.add(turf, bunker, club, pole, flag);
+          topH = 7.5;
+        } else if (bpId === 'botanical_park' || bpId === 'wellness_spa') {
+          const dome = new THREE.Mesh(new THREE.SphereGeometry(7.0, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), glassBlue);
+          dome.scale.set(1.2, scY, 1.0);
+          dome.position.y = 0.35;
+          g.add(dome);
+          for (const [tx, tz] of [[-7.5, -6.5], [7.5, -6.5], [-7.5, 6.5], [7.5, 6.5]]) {
+            const tr = createTropicalTree(1.25, Math.abs(tx));
+            tr.position.set(tx, 0.2, tz);
+            g.add(tr);
+          }
+          topH = 7.5 * scY + 2;
+        } else if (bpId === 'solar_farm') {
+          const panelMat = new THREE.MeshStandardMaterial({ color: '#1e3a8a', emissive: '#2563eb', emissiveIntensity: glowInt * 0.55, roughness: 0.22, metalness: 0.65 });
+          this.propertyGlowMats.push(panelMat);
+          for (let row = -2; row <= 2; row++) {
+            for (let col = -2; col <= 2; col++) {
+              const p = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.14, 2.4), panelMat);
+              p.position.set(col * 4.2, 1.35, row * 3.8);
+              p.rotation.x = 0.32;
+              g.add(p);
+            }
+          }
+          const sub = new THREE.Mesh(new THREE.BoxGeometry(5.5, 3.6 * scY, 4.5), whiteMat);
+          sub.position.set(0, 1.8 * scY, -7.8);
+          g.add(sub);
+          topH = 6.5;
+        } else {
+          // Twin Skyline Condos / Tech Academy / VC Incubator / Film Studio iconic towers!
+          const tH = (bpId === 'skyline_condo' || bpId === 'vc_incubator' ? 12.5 : 8.2) * scY;
+          for (const tx of [-5.2, 5.2]) {
+            const tw = new THREE.Mesh(new THREE.BoxGeometry(7.2, tH, 7.6), whiteMat);
+            tw.position.set(tx, tH / 2, 0);
+            const gl = new THREE.Mesh(new THREE.BoxGeometry(6.6, tH - 1.2, 7.9), glassBlue);
+            gl.position.set(tx, tH / 2, 0);
+            const cap = new THREE.Mesh(new THREE.BoxGeometry(7.6, 0.55, 8.0), goldMat);
+            cap.position.set(tx, tH + 0.25, 0);
+            g.add(tw, gl, cap);
+          }
+          // Sky-bridge connecting twin towers!
+          const bridge = new THREE.Mesh(new THREE.BoxGeometry(10.5, 1.8, 3.8), accentMat);
+          bridge.position.set(0, tH * 0.64, 0);
+          g.add(bridge);
+          if (bpId === 'vc_incubator' || bpId === 'film_studio') {
+            const spire = new THREE.Mesh(new THREE.OctahedronGeometry(1.8, 0), goldMat);
+            spire.position.set(0, tH + 2.5, 0);
+            g.add(spire);
+            this.spinLandmarks.push(spire);
+          }
+          topH = tH + 4.5;
+        }
+
+        // Illuminated Landmark Brand Sign
+        const bTex = makeSignTexture(`THIRD’S · ${bp.short.toUpperCase()}`, `LV.${lvl} · ${lp.badge}`, '#0f172a', '#fde047');
+        const bSignMat = new THREE.MeshStandardMaterial({
+          map: bTex, emissive: '#ffffff', emissiveMap: bTex, emissiveIntensity: Math.max(0.4, glowInt), roughness: 0.3,
+        });
+        this.propertyGlowMats.push(bSignMat);
+        const bSign = new THREE.Mesh(new THREE.BoxGeometry(8.8, 2.0, 0.3), bSignMat);
+        bSign.position.set(0, topH * 0.45 + 2.5, lp.d / 2 - 0.6);
+        g.add(bSign);
+
+        this.landPlotAnchors.set(pid, { x: lp.x, y: baseY + topH, z: lp.z });
+      }
+
+      g.traverse((o) => { o.userData.landPlotId = pid; });
+      this.propertyUpgradeGroup.add(g);
+    }
   }
 
   syncLighthouseBeam(lhLvl = 0) {
@@ -1212,18 +1554,18 @@ export class VungTauCity {
     ];
 
     const lanes = [
-      // Thuy Van Boulevard (South, Z = 19.5): right-hand traffic
-      { axis: 'x', fixed: 21.0, dir: 1, min: -68, max: 68, count: 3, speed: 6.2 },
-      { axis: 'x', fixed: 18.0, dir: -1, min: -68, max: 68, count: 3, speed: 5.8 },
-      // Le Hong Phong (North, Z = -19.5)
-      { axis: 'x', fixed: -18.0, dir: 1, min: -64, max: 64, count: 2, speed: 6.0 },
-      { axis: 'x', fixed: -21.0, dir: -1, min: -64, max: 64, count: 2, speed: 5.5 },
-      // Hoang Hoa Tham (East, X = 19.5)
-      { axis: 'z', fixed: 21.0, dir: -1, min: -56, max: 16, count: 2, speed: 5.4 },
-      { axis: 'z', fixed: 18.0, dir: 1, min: -56, max: 16, count: 2, speed: 5.2 },
-      // Ha Long (West, X = -19.5)
-      { axis: 'z', fixed: -18.0, dir: -1, min: -56, max: 16, count: 1, speed: 5.4 },
-      { axis: 'z', fixed: -21.0, dir: 1, min: -56, max: 16, count: 1, speed: 5.0 },
+      // Thuy Van Boulevard (South, Z = 30.7): right-hand traffic
+      { axis: 'x', fixed: 32.2, dir: 1, min: -92, max: 92, count: 3, speed: 6.4 },
+      { axis: 'x', fixed: 29.2, dir: -1, min: -92, max: 92, count: 3, speed: 6.0 },
+      // Le Hong Phong (North, Z = -30.7)
+      { axis: 'x', fixed: -29.2, dir: 1, min: -86, max: 86, count: 2, speed: 6.0 },
+      { axis: 'x', fixed: -32.2, dir: -1, min: -86, max: 86, count: 2, speed: 5.6 },
+      // Hoang Hoa Tham (East, X = 30.7)
+      { axis: 'z', fixed: 32.2, dir: -1, min: -74, max: 27, count: 2, speed: 5.5 },
+      { axis: 'z', fixed: 29.2, dir: 1, min: -74, max: 27, count: 2, speed: 5.3 },
+      // Ha Long (West, X = -30.7)
+      { axis: 'z', fixed: -29.2, dir: -1, min: -74, max: 27, count: 1, speed: 5.4 },
+      { axis: 'z', fixed: -32.2, dir: 1, min: -74, max: 27, count: 1, speed: 5.0 },
     ];
 
     let idx = 0;
@@ -1274,12 +1616,12 @@ export class VungTauCity {
   buildStreetPedestrians() {
     // Beachfront promenade strollers, sidewalk pedestrians & lower beachgoers at accurate elevations!
     const paths = [
-      { z: 24.0, y: 0.04, minX: -26, maxX: 28, dir: 1, spd: 1.55 },
-      { z: 24.7, y: 0.04, minX: -22, maxX: 26, dir: -1, spd: 1.4 },
-      { z: 15.8, y: 0.03, minX: -14, maxX: 14, dir: 1, spd: 1.55 },
-      { z: 15.5, y: 0.03, minX: -14, maxX: 14, dir: -1, spd: 1.42 },
-      { z: 33.2, y: -0.59, minX: -18, maxX: 22, dir: 1, spd: 1.25 },
-      { z: 38.2, y: -0.59, minX: -14, maxX: 20, dir: -1, spd: 1.3 },
+      { z: 35.2, y: 0.04, minX: -38, maxX: 40, dir: 1, spd: 1.55 },
+      { z: 35.9, y: 0.04, minX: -34, maxX: 38, dir: -1, spd: 1.4 },
+      { z: 27.0, y: 0.03, minX: -24, maxX: 24, dir: 1, spd: 1.55 },
+      { z: 26.7, y: 0.03, minX: -24, maxX: 24, dir: -1, spd: 1.42 },
+      { z: 44.4, y: -0.59, minX: -30, maxX: 34, dir: 1, spd: 1.25 },
+      { z: 49.4, y: -0.59, minX: -26, maxX: 32, dir: -1, spd: 1.3 },
     ];
     paths.forEach((p, i) => {
       const chibi = createChibiCharacter({
@@ -1299,9 +1641,9 @@ export class VungTauCity {
 
   buildOffshoreBoats() {
     const defs = [
-      { key: 'watercraft/boat-sail-a', z: 58, dir: 1, spd: 1.75, x: -24 },
-      { key: 'watercraft/boat-speed-a', z: 52, dir: -1, spd: 3.2, x: 18 },
-      { key: 'watercraft/boat-fishing-small', z: 66, dir: 1, spd: 1.25, x: 6 },
+      { key: 'watercraft/boat-sail-a', z: 69, dir: 1, spd: 1.75, x: -32 },
+      { key: 'watercraft/boat-speed-a', z: 63, dir: -1, spd: 3.2, x: 24 },
+      { key: 'watercraft/boat-fishing-small', z: 77, dir: 1, spd: 1.25, x: 8 },
     ];
     defs.forEach((d, i) => {
       const b = cloneCityAsset(d.key, 1.0);
@@ -1350,7 +1692,7 @@ export class VungTauCity {
     const step = dt * (speedMult === 0 ? 0.15 : Math.min(2.2, speedMult));
 
     // 1. Live 2-way Vung Tau road traffic with safe following distance & intersection yield (zero car ghosting!)
-    const INTERSECTIONS = [[-19.5, -19.5], [19.5, -19.5], [-19.5, 19.5], [19.5, 19.5]];
+    const INTERSECTIONS = [[-30.7, -30.7], [30.7, -30.7], [-30.7, 30.7], [30.7, 30.7]];
     const vCoords = this.vehicles.map((v) => ({
       v,
       wx: v.lane.axis === 'x' ? v.pos : v.lane.fixed,
@@ -1412,8 +1754,8 @@ export class VungTauCity {
     // 3. Offshore boats rocking gently on lower Bai Sau sea
     for (const b of this.boats) {
       b.x += b.dir * b.spd * step;
-      if (b.dir > 0 && b.x > 74) b.x = -74;
-      if (b.dir < 0 && b.x < -74) b.x = 74;
+      if (b.dir > 0 && b.x > 96) b.x = -96;
+      if (b.dir < 0 && b.x < -96) b.x = 96;
       b.mesh.position.x = b.x;
       b.mesh.position.y = -0.82 + Math.sin(timeSec * 1.9 + b.phase) * 0.08;
       b.mesh.rotation.z = Math.sin(timeSec * 1.5 + b.phase) * 0.04;
@@ -1433,9 +1775,15 @@ export class VungTauCity {
       }
     }
 
-    // 6. Vung Tau Lighthouse sweeping beacon
+    // 6. Vung Tau Lighthouse sweeping beacon & Animated Ferris Wheels / Spin Landmarks!
     if (this.lighthouse?.userData.beamPivot) {
       this.lighthouse.userData.beamPivot.rotation.y = timeSec * 0.55;
+    }
+    for (const fw of this.ferrisWheels) {
+      fw.rotation.z = timeSec * 0.28;
+    }
+    for (const sp of this.spinLandmarks) {
+      sp.rotation.y = timeSec * 0.95;
     }
   }
 }
