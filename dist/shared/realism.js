@@ -41,20 +41,75 @@ export function applySkyIBL(renderer, scene, mode = 'day') {
     };
     const p = palettes[mode] || palettes.day;
 
-    // Gradient sky sphere
+    // Photorealistic procedural atmospheric sky dome with sunlit cumulus clouds, sun corona & ocean bounce
     const c = document.createElement('canvas');
-    c.width = 64;
-    c.height = 128;
+    c.width = 512;
+    c.height = 256;
     const ctx = c.getContext('2d');
-    const grad = ctx.createLinearGradient(0, 0, 0, 128);
+    const grad = ctx.createLinearGradient(0, 0, 0, 256);
     grad.addColorStop(0.0, p.top);
-    grad.addColorStop(0.46, p.mid);
+    grad.addColorStop(0.40, p.mid);
+    grad.addColorStop(0.50, mode === 'sunset' ? '#ffd7a1' : mode === 'night' ? '#243a63' : '#f2f9ff');
     grad.addColorStop(0.54, p.ground);
     grad.addColorStop(1.0, p.ground);
     ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 64, 128);
+    ctx.fillRect(0, 0, 512, 256);
+
+    const skyRnd = mulberry32(mode.split('').reduce((a, ch) => a * 31 + ch.charCodeAt(0), 19));
+    if (mode === 'night') {
+      // Crisp night stars + warm Vung Tau coastal skyline glow along horizon
+      const horizGlow = ctx.createLinearGradient(0, 108, 0, 134);
+      horizGlow.addColorStop(0, 'rgba(245, 158, 11, 0)');
+      horizGlow.addColorStop(0.55, 'rgba(245, 158, 11, 0.28)');
+      horizGlow.addColorStop(1, 'rgba(15, 23, 42, 0)');
+      ctx.fillStyle = horizGlow;
+      ctx.fillRect(0, 108, 512, 26);
+      for (let i = 0; i < 160; i++) {
+        const sx = skyRnd() * 512;
+        const sy = skyRnd() * 102;
+        const sr = 0.6 + skyRnd() * 1.1;
+        ctx.fillStyle = `rgba(226, 238, 255, ${0.35 + skyRnd() * 0.6})`;
+        ctx.beginPath();
+        ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else {
+      // Layered sunlit cumulus cloud bands for realistic reflections on glass, water & supercars
+      const cloudCount = mode === 'rain' ? 70 : mode === 'cloudy' ? 56 : 36;
+      for (let i = 0; i < cloudCount; i++) {
+        const cx = skyRnd() * 512;
+        const cy = 26 + skyRnd() * 88;
+        const rx = 24 + skyRnd() * 58;
+        const ry = 7 + skyRnd() * 16;
+        const cg = ctx.createRadialGradient(cx, cy - ry * 0.25, rx * 0.12, cx, cy, rx);
+        const col = mode === 'sunset' ? '255,222,184' : mode === 'rain' ? '156,174,192' : '255,255,255';
+        const alpha = mode === 'rain' ? 0.34 : 0.42;
+        cg.addColorStop(0, `rgba(${col},${alpha})`);
+        cg.addColorStop(0.6, `rgba(${col},${alpha * 0.45})`);
+        cg.addColorStop(1, `rgba(${col},0)`);
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.scale(1, ry / rx);
+        ctx.fillStyle = cg;
+        ctx.beginPath();
+        ctx.arc(0, 0, rx, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+      // Luminous sun halo on sky hemisphere
+      const sunX = 330;
+      const sunY = mode === 'sunset' ? 112 : 68;
+      const sg = ctx.createRadialGradient(sunX, sunY, 3, sunX, sunY, 72);
+      sg.addColorStop(0, 'rgba(255,252,235,0.95)');
+      sg.addColorStop(0.25, mode === 'sunset' ? 'rgba(255,196,112,0.55)' : 'rgba(255,248,220,0.42)');
+      sg.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = sg;
+      ctx.fillRect(sunX - 75, sunY - 75, 150, 150);
+    }
+
     const skyTex = new THREE.CanvasTexture(c);
     skyTex.colorSpace = THREE.SRGBColorSpace;
+    skyTex.mapping = THREE.EquirectangularReflectionMapping;
 
     const dome = new THREE.Mesh(
       new THREE.SphereGeometry(40, 24, 16),
@@ -215,6 +270,72 @@ export function getPbrTexture(kind) {
 }
 
 // ============================================================================
+// 2b. Photorealistic Nano Banana 3 PBR Texture Loader (Shared by Office & Zoo)
+// ============================================================================
+const PHOTO_PBR_FILES = {
+  grass: './textures/pbr_grass.jpg',
+  paver: './textures/pbr_paver.jpg',
+  sand: './textures/pbr_sand.jpg',
+  wood: './textures/pbr_wood.jpg',
+  marble: './textures/pbr_marble.jpg',
+  asphalt: './textures/pbr_asphalt.jpg',
+};
+const photoImgCache = new Map(); // kind -> Promise<HTMLImageElement | null>
+
+export function loadPhotoPbrImage(kind) {
+  if (photoImgCache.has(kind)) return photoImgCache.get(kind);
+  const rel = PHOTO_PBR_FILES[kind];
+  if (!rel || typeof Image === 'undefined') {
+    const p = Promise.resolve(null);
+    photoImgCache.set(kind, p);
+    return p;
+  }
+  const url = new URL(rel, import.meta.url).href;
+  const p = new Promise((resolve) => {
+    const img = new Image();
+    img.decoding = 'async';
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = url;
+  });
+  photoImgCache.set(kind, p);
+  return p;
+}
+
+export function applyPhotoPbrMaterial(mat, kind, {
+  repeatX = 1,
+  repeatY = 1,
+  bumpScale = 0.04,
+  rotation = 0,
+  anisotropy = 8,
+  onReady = null,
+} = {}) {
+  if (!mat) return;
+  loadPhotoPbrImage(kind).then((img) => {
+    if (!img) return;
+    const tex = new THREE.Texture(img);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(repeatX, repeatY);
+    if (rotation) {
+      tex.center.set(0.5, 0.5);
+      tex.rotation = rotation;
+    }
+    tex.anisotropy = anisotropy;
+    tex.needsUpdate = true;
+
+    mat.map = tex;
+    if (bumpScale > 0) {
+      mat.bumpMap = tex;
+      mat.bumpScale = bumpScale;
+    }
+    mat.needsUpdate = true;
+    if (onReady) onReady(tex, img);
+  });
+}
+
+// ============================================================================
 // 3. Soft Additive Glow Halo (Realistic Night Streetlamp / Neon / Sun Bloom)
 // ============================================================================
 let haloTexCache = null;
@@ -271,6 +392,8 @@ function getSharedMats() {
     coco: new THREE.MeshStandardMaterial({ color: '#6b4226', roughness: 0.78 }),
     leafCache: new Map(),
   };
+  // Upgrade shared timber with Nano Banana 3 photorealistic wood grain asynchronously!
+  applyPhotoPbrMaterial(sharedMats.timber, 'wood', { repeatX: 2, repeatY: 2, bumpScale: 0.035 });
   return sharedMats;
 }
 

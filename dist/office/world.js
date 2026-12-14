@@ -14,7 +14,9 @@ import { createChibiCharacter } from './chibi.js';
 import {
   VungTauCity, cloneCityAsset, createPalmTree, createTropicalTree, makeSignTexture,
 } from './vungtau.js';
-import { applySkyIBL, createAnimatedWaterMaterial, animateWaterMaterial } from '../shared/realism.js';
+import {
+  applySkyIBL, applyPhotoPbrMaterial, loadPhotoPbrImage, createAnimatedWaterMaterial, animateWaterMaterial,
+} from '../shared/realism.js';
 import { VfxManager, WeatherSystem } from '../shared/vfx.js';
 import { CeoRoamController } from './ceo_roam.js';
 
@@ -158,7 +160,42 @@ function createRoomFloorTexture(roomId, baseHex, accentHex, trimHex = '#1e293b')
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = 4;
+  tex.anisotropy = 8;
+
+  // Upgrade room floor asynchronously with Nano Banana 3 photorealistic wood/marble grain
+  // blended seamlessly with each room's signature architectural color!
+  const photoKind = (roomId === 'ceo' || roomId === 'sales' || roomId === 'meeting') ? 'wood' : 'marble';
+  loadPhotoPbrImage(photoKind).then((img) => {
+    if (!img) return;
+    c.width = 512;
+    c.height = 512;
+    const g = c.getContext('2d');
+    g.drawImage(img, 0, 0, 512, 512);
+    // Preserve unmistakable room identity with architectural color glaze over real photo grain
+    g.save();
+    g.globalCompositeOperation = 'multiply';
+    g.globalAlpha = photoKind === 'wood' ? 0.68 : 0.62;
+    g.fillStyle = baseHex;
+    g.fillRect(0, 0, 512, 512);
+    g.restore();
+    // Subtle luminous sheen + crisp architectural border
+    g.save();
+    g.globalCompositeOperation = 'screen';
+    g.globalAlpha = photoKind === 'wood' ? 0.14 : 0.22;
+    g.fillStyle = accentHex;
+    g.fillRect(0, 0, 512, 512);
+    g.restore();
+    if (roomId === 'ceo') {
+      g.strokeStyle = 'rgba(253, 224, 71, 0.35)';
+      g.lineWidth = 6;
+      g.strokeRect(12, 12, 488, 488);
+    }
+    g.strokeStyle = trimHex;
+    g.globalAlpha = 0.22;
+    g.lineWidth = 6;
+    g.strokeRect(3, 3, 506, 506);
+    tex.needsUpdate = true;
+  });
   return tex;
 }
 
@@ -325,36 +362,52 @@ export class OfficeWorld {
     this.landSpinParts = [];
     this.landSwayCrowns = [];
 
-    // Reusable floor & architectural facade materials
+    // Reusable floor & architectural facade materials (upgraded with Nano Banana 3 PBR textures!)
     this.floorMats = {};
     for (const r of Object.values(ROOMS)) {
+      const fTex = createRoomFloorTexture(r.id, r.floorColor, r.floorAccent, r.trimColor);
+      const isMarble = r.id === 'reception' || r.id === 'lounge';
+      const isWood = r.id === 'ceo' || r.id === 'sales' || r.id === 'meeting';
       this.floorMats[r.id] = new THREE.MeshStandardMaterial({
-        map: createRoomFloorTexture(r.id, r.floorColor, r.floorAccent, r.trimColor),
-        roughness: 0.78,
-        metalness: 0.04,
+        map: fTex,
+        bumpMap: fTex,
+        bumpScale: isWood ? 0.032 : 0.022,
+        roughness: isMarble ? 0.42 : isWood ? 0.58 : 0.76,
+        metalness: isMarble ? 0.08 : 0.04,
       });
     }
-    this.plinthGraniteMat = new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.78 });
-    this.slabEdgeMat = new THREE.MeshStandardMaterial({ color: '#d6cdc0', roughness: 0.76 });
-    this.extStuccoMat = new THREE.MeshStandardMaterial({ color: '#f4f0e8', roughness: 0.82 });
-    this.extDarkFrameMat = new THREE.MeshStandardMaterial({ color: '#273240', roughness: 0.48, metalness: 0.35 });
-    this.cutCapMat = new THREE.MeshStandardMaterial({ color: '#1f2937', roughness: 0.65 });
-    this.wallCreamMat = new THREE.MeshStandardMaterial({ color: '#f6f2ea', roughness: 0.85 });
-    this.wallWoodMat = new THREE.MeshStandardMaterial({ color: '#b48252', roughness: 0.64 });
-    this.wallWalnutMat = new THREE.MeshStandardMaterial({ color: '#7a5233', roughness: 0.62 });
-    this.extGlassMat = new THREE.MeshStandardMaterial({
-      color: '#a8d5ee', transparent: true, opacity: 0.36, roughness: 0.08, metalness: 0.16, depthWrite: false,
+    this.plinthGraniteMat = new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.68 });
+    this.slabEdgeMat = new THREE.MeshStandardMaterial({ color: '#e2d9cc', roughness: 0.72 });
+    this.extStuccoMat = new THREE.MeshStandardMaterial({ color: '#f6f2ea', roughness: 0.78 });
+    this.extDarkFrameMat = new THREE.MeshStandardMaterial({ color: '#273240', roughness: 0.36, metalness: 0.48 });
+    this.cutCapMat = new THREE.MeshStandardMaterial({ color: '#1f2937', roughness: 0.58 });
+    this.wallCreamMat = new THREE.MeshStandardMaterial({ color: '#f6f2ea', roughness: 0.82 });
+    this.wallWoodMat = new THREE.MeshStandardMaterial({ color: '#d4a373', roughness: 0.58 });
+    this.wallWalnutMat = new THREE.MeshStandardMaterial({ color: '#8f623e', roughness: 0.54 });
+    // Physical reflective architectural curtain-wall glass catching Sky IBL clouds & sunlight!
+    this.extGlassMat = new THREE.MeshPhysicalMaterial({
+      color: '#a8d8f0', transparent: true, opacity: 0.38, roughness: 0.06, metalness: 0.12,
+      clearcoat: 1.0, clearcoatRoughness: 0.05, reflectivity: 1.0, envMapIntensity: 1.6, depthWrite: false,
     });
-    this.wallGlassMat = new THREE.MeshStandardMaterial({
-      color: '#c8e4f4', transparent: true, opacity: 0.26, roughness: 0.12, metalness: 0.08, depthWrite: false,
+    this.wallGlassMat = new THREE.MeshPhysicalMaterial({
+      color: '#cce6f6', transparent: true, opacity: 0.28, roughness: 0.08, metalness: 0.08,
+      clearcoat: 0.9, clearcoatRoughness: 0.06, reflectivity: 0.95, envMapIntensity: 1.35, depthWrite: false,
     });
-    this.roofDeckMat = new THREE.MeshStandardMaterial({ color: '#e2e6ea', roughness: 0.88 });
-    this.solarMat = new THREE.MeshStandardMaterial({ color: '#1e3a5f', roughness: 0.28, metalness: 0.45 });
-    this.paverWalkMat = new THREE.MeshStandardMaterial({ color: '#e6dfd3', roughness: 0.86 });
-    this.asphaltMat = new THREE.MeshStandardMaterial({ color: '#47505c', roughness: 0.88 });
+    this.roofDeckMat = new THREE.MeshStandardMaterial({ color: '#e2e6ea', roughness: 0.84 });
+    this.solarMat = new THREE.MeshPhysicalMaterial({ color: '#173458', roughness: 0.18, metalness: 0.55, clearcoat: 0.8 });
+    this.paverWalkMat = new THREE.MeshStandardMaterial({ color: '#f2ece1', roughness: 0.82 });
+    this.asphaltMat = new THREE.MeshStandardMaterial({ color: '#d1d5db', roughness: 0.84 });
     this.hedgeMat = new THREE.MeshStandardMaterial({ color: '#448244', roughness: 0.86 });
-    this.deckWoodMat = new THREE.MeshStandardMaterial({ color: '#a87648', roughness: 0.72 });
+    this.deckWoodMat = new THREE.MeshStandardMaterial({ color: '#c89b6e', roughness: 0.64 });
     this.waterMat = createAnimatedWaterMaterial({ color: '#38bdf8', opacity: 0.92, repeatX: 3, repeatY: 2 });
+
+    // Apply Nano Banana 3 photorealistic PBR albedo + bump maps to HQ architectural surfaces
+    applyPhotoPbrMaterial(this.paverWalkMat, 'paver', { repeatX: 6, repeatY: 6, bumpScale: 0.04 });
+    applyPhotoPbrMaterial(this.asphaltMat, 'asphalt', { repeatX: 4, repeatY: 4, bumpScale: 0.035 });
+    applyPhotoPbrMaterial(this.deckWoodMat, 'wood', { repeatX: 3, repeatY: 3, bumpScale: 0.035 });
+    applyPhotoPbrMaterial(this.wallWoodMat, 'wood', { repeatX: 2, repeatY: 1, bumpScale: 0.025 });
+    applyPhotoPbrMaterial(this.wallWalnutMat, 'wood', { repeatX: 2, repeatY: 1, bumpScale: 0.025 });
+    applyPhotoPbrMaterial(this.plinthGraniteMat, 'paver', { repeatX: 4, repeatY: 1, bumpScale: 0.03 });
 
     // Raycasting & Interaction state
     this.raycaster = new THREE.Raycaster();
@@ -737,6 +790,8 @@ export class OfficeWorld {
 
   updateAutoRoofByZoom() {
     if (!this.lastState) return;
+    // Never auto-open cutaway while in Playable CEO Roleplay Mode (keep full 5-story exterior tower + Helipad!)
+    if (this.ceoRoam?.active) return;
     // Never auto-close the roof while actively placing rooms/furniture on the 32x32 mega-campus!
     if (this.tool.mode !== 'select') return;
     const z = this.camera.zoom;
@@ -2536,6 +2591,7 @@ export class OfficeWorld {
     wrap.add(arrow);
 
     wrap.visible = false;
+    wrap.rotation.y = ((((this.tool.rot || 0) % 4) + 4) % 4) * (Math.PI / 2);
     this.ghostMesh = wrap;
     this.ghostType = isLand ? this.tool.landType : this.tool.furnType;
     this.ghostMat = ghostMat;
@@ -2766,11 +2822,34 @@ export class OfficeWorld {
 
   syncPropertyPins(state) {
     if (!this.vungTau?.propertyAnchors) return;
-    const showPins = this.camera.zoom < 0.72 && this.tool.mode === 'select';
+    const showPins = this.camera.zoom < 0.72 && this.tool.mode === 'select' && !this.ceoRoam?.active;
     const cw = this._viewW;
     const ch = this._viewH;
     const proj = this._projVec;
     const activeIds = new Set();
+    const placedRects = [];
+
+    // Screen-space de-overlap helper: nudges colliding city pins apart and keeps clear of top-left Project Tracker!
+    const resolvePinPos = (sx, sy) => {
+      const topSafe = (state.activeEvent || state.activeCampaign || (state.weather && state.weather !== 'sunny')) ? 116 : 98;
+      let x = Math.max(115, Math.min(cw - 125, sx));
+      let y = Math.max(topSafe, Math.min(ch - 112, sy));
+      // Keep clear of top-left quick actions + Project Tracker zone
+      if (x < 330 && y < 235) y = 242;
+      for (let tries = 0; tries < 6; tries++) {
+        let hit = false;
+        for (const r of placedRects) {
+          if (Math.abs(x - r.x) < 168 && Math.abs(y - r.y) < 30) {
+            y = Math.min(ch - 112, r.y + 32);
+            hit = true;
+            break;
+          }
+        }
+        if (!hit) break;
+      }
+      placedRects.push({ x, y });
+      return { x, y };
+    };
 
     if (showPins) {
       const props = state.properties || {};
@@ -2783,17 +2862,16 @@ export class OfficeWorld {
         let sx = (proj.x * 0.5 + 0.5) * cw;
         let sy = (-proj.y * 0.5 + 0.5) * ch;
         if (sx < -60 || sx > cw + 60 || sy < 56 || sy > ch - 96) continue;
-        // Clamp gently within viewport safe margins so edge pins never clip under HUD, Event Pill, or off-screen!
-        const topSafe = (state.activeEvent || (state.weather && state.weather !== 'sunny')) ? 114 : 96;
-        sx = Math.max(115, Math.min(cw - 115, sx));
-        sy = Math.max(topSafe, Math.min(ch - 108, sy));
+        const pos = resolvePinPos(sx, sy);
+        sx = pos.x;
+        sy = pos.y;
 
         activeIds.add(id);
         const lvl = props[id] || 0;
         const inc = lvl > 0 ? getPropertyIncome(state, id, lvl) : 0;
         const label = lvl > 0
-          ? `${pdef.badge} Lv.${lvl} · +$${inc}/d`
-          : `${pdef.name} · $${pdef.cost.toLocaleString()}`;
+          ? `${pdef.badge} Lv.${lvl} · +$${inc.toLocaleString('en-US')}/d`
+          : `${pdef.name} · $${pdef.cost.toLocaleString('en-US')}`;
         const kind = lvl > 0 ? 'owned' : 'sale';
         const isSel = this.selectedPropertyId === id;
 
@@ -2835,9 +2913,9 @@ export class OfficeWorld {
         let sx = (proj.x * 0.5 + 0.5) * cw;
         let sy = (-proj.y * 0.5 + 0.5) * ch;
         if (sx < -60 || sx > cw + 60 || sy < 56 || sy > ch - 96) continue;
-        const topSafe = (state.activeEvent || state.activeCampaign || (state.weather && state.weather !== 'sunny')) ? 114 : 96;
-        sx = Math.max(115, Math.min(cw - 115, sx));
-        sy = Math.max(topSafe, Math.min(ch - 108, sy));
+        const pos = resolvePinPos(sx, sy);
+        sx = pos.x;
+        sy = pos.y;
 
         const keyId = `plot_${pid}`;
         activeIds.add(keyId);
@@ -2845,8 +2923,8 @@ export class OfficeWorld {
         const bp = stPlot?.blueprint ? lp.blueprints[stPlot.blueprint] : null;
         const inc = bp && stPlot.level > 0 ? getLandPlotIncome(state, pid) : 0;
         const label = bp && stPlot.level > 0
-          ? `${bp.short} Lv.${stPlot.level} · +$${inc.toLocaleString()}/d`
-          : `Lô đất ${lp.badge} · $${lp.landCost.toLocaleString()}`;
+          ? `${bp.short} Lv.${stPlot.level} · +$${inc.toLocaleString('en-US')}/d`
+          : `Lô đất ${lp.badge} · $${lp.landCost.toLocaleString('en-US')}`;
         const kind = bp && stPlot.level > 0 ? 'owned' : 'sale';
         const isSel = this.selectedPlotId === pid;
 
@@ -3128,8 +3206,16 @@ export class OfficeWorld {
     this.renderer.setSize(this._viewW, this._viewH);
   }
 
+  isModalOpen() {
+    const d = document.getElementById('dilemma-modal');
+    const t = document.getElementById('tycoon-modal');
+    const tips = document.getElementById('tips');
+    const photo = document.getElementById('ai-photo-modal');
+    return (d && !d.hidden) || (t && !t.hidden) || (tips && !tips.hidden) || (photo && !photo.hidden);
+  }
+
   updateKeyboardPan(dt) {
-    if (this.ceoRoam?.active) return;
+    if (this.ceoRoam?.active || this.isModalOpen()) return;
     if (!this._keysDown.size) return;
     let mx = 0; let mz = 0;
     if (this._keysDown.has('w') || this._keysDown.has('arrowup')) mz += 1;
@@ -3151,6 +3237,13 @@ export class OfficeWorld {
     this.controls.target.z += dz;
     this.camera.position.x += dx;
     this.camera.position.z += dz;
+  }
+
+  captureSnapshot(quality = 0.92) {
+    // Render one clean up-to-date frame before grabbing WebGL buffer (zero idle perf cost!)
+    if (this.renderer.shadowMap.enabled) this.renderer.shadowMap.needsUpdate = true;
+    this.renderer.render(this.scene, this.camera);
+    return this.renderer.domElement.toDataURL('image/jpeg', quality);
   }
 
   render(state, dt, timeSec) {
@@ -3179,6 +3272,7 @@ export class OfficeWorld {
 
     this.syncCutawayAngleFromCamera();
     this.updateAutoRoofByZoom();
+    document.body.classList.toggle('city-view-active', !this.cutawayMode);
     this.heatmapGroup.visible = this.heatmapMode && this.cutawayMode;
     this.syncStaff(state, dt, timeSec);
     this.syncPropertyPins(state);
@@ -3208,16 +3302,24 @@ export class OfficeWorld {
       sp.rotation.y = timeSec * 1.1;
     }
 
-    // Drain sky fireworks queue over Bai Sau & Third's Studio during Campaigns / Product Launches!
+    // Drain sky fireworks queue HIGH over Bai Sau Oceanfront + continuous ambient bursts during active Fireworks Festival!
+    if (state.activeCampaign?.fireworks && state.speed > 0 && (state.fireworksQueue || 0) <= 0) {
+      this._festivalFwTimer = (this._festivalFwTimer || 2.0) - dt;
+      if (this._festivalFwTimer <= 0) {
+        this._festivalFwTimer = 2.1;
+        state.fireworksQueue = 2;
+      }
+    }
     if ((state.fireworksQueue || 0) > 0 && this.vfx) {
       this._fireworkTimer = (this._fireworkTimer || 0) - dt;
       if (this._fireworkTimer <= 0) {
-        this._fireworkTimer = 0.36;
+        this._fireworkTimer = 0.34;
         state.fireworksQueue -= 1;
-        const fx = (Math.random() - 0.5) * 84;
-        const fy = 15 + Math.random() * 14;
-        const fz = -12 + Math.random() * 58;
-        this.vfx.burstFirework(fx, fy, fz, 36);
+        // Launch high over Bai Sau promenade & ocean (z = 38..74, y = 19..34) so bursts frame the skyline dramatically!
+        const fx = (Math.random() - 0.5) * 116;
+        const fy = 19 + Math.random() * 15;
+        const fz = 38 + Math.random() * 36;
+        this.vfx.burstFirework(fx, fy, fz, 44);
       }
     }
 

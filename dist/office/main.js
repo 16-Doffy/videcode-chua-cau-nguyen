@@ -19,6 +19,7 @@ import { buildShowcaseOffice, buildStartupOffice } from './showcase.js';
 import { OfficeWorld, gridToWorld } from './world.js';
 import { OfficeUI } from './ui.js';
 import { TycoonOverlayUI } from './tycoon_ui.js';
+import { initAiPhotoMode } from './ai_photo.js';
 import { audio } from '../shared/audio.js';
 
 const WEATHER_MODES = ['sunny', 'cloudy', 'rain'];
@@ -281,7 +282,28 @@ function toggleCeoRoam(forceState = null) {
 }
 btnCeoRoam?.addEventListener('click', () => toggleCeoRoam());
 
+let modalPauseDepth = 0;
+let savedSpeedBeforeModal = 1;
+function setModalPause(paused) {
+  if (paused) {
+    if (modalPauseDepth === 0) {
+      savedSpeedBeforeModal = state.speed > 0 ? state.speed : 1;
+      state.speed = 0;
+    }
+    modalPauseDepth++;
+  } else if (modalPauseDepth > 0) {
+    modalPauseDepth--;
+    if (modalPauseDepth === 0 && state.speed === 0) {
+      state.speed = savedSpeedBeforeModal || 1;
+    }
+  }
+}
+
 const tycoonUi = new TycoonOverlayUI({
+  onModalPause(paused) {
+    setModalPause(paused);
+    ui?.update(state);
+  },
   onResolveCrisis(outcome) {
     resolveCrisisAction(state, outcome);
     audio.play(outcome === 'win' ? 'success' : 'warn');
@@ -323,6 +345,9 @@ const tycoonUi = new TycoonOverlayUI({
 });
 
 ui = new OfficeUI({
+  onModalPause(paused) {
+    setModalPause(paused);
+  },
   onSpeed(spd) {
     state.speed = spd;
     ui.update(state);
@@ -567,6 +592,7 @@ ui = new OfficeUI({
     else if (res.ok) {
       audio.play('success');
       if (res.campaign?.fireworks) {
+        world.setLightingMode(state.lighting || 'night');
         ui.closeDrawer();
         world.focusCityView();
       }
@@ -649,6 +675,7 @@ ui = new OfficeUI({
     world.setSelection({});
     if (world.ceoRoam?.active) toggleCeoRoam(false);
     tycoonUi.closeModal();
+    aiPhoto.close();
     ui.setInspected(null);
     if (closeDrawer) ui.closeDrawer();
     world.focusFloor(res.floor, { enterCutaway: true });
@@ -671,6 +698,7 @@ ui = new OfficeUI({
     world.setSelection({});
     if (world.ceoRoam?.active) toggleCeoRoam(false);
     tycoonUi.closeModal();
+    aiPhoto.close();
     ui.setInspected(null);
     world.focusFloor(fl, { enterCutaway: true });
     world.vfx.burstConfetti(0, (fl - 1) * 2.55 + 1.8, 0, fl >= 5 ? 72 : 48);
@@ -689,6 +717,7 @@ ui = new OfficeUI({
     world.setSelection({});
     if (world.ceoRoam?.active) toggleCeoRoam(false);
     tycoonUi.closeModal();
+    aiPhoto.close();
     ui.setInspected(null);
     world.focusCityView();
   },
@@ -696,6 +725,7 @@ ui = new OfficeUI({
     world.setSelection({});
     if (world.ceoRoam?.active) toggleCeoRoam(false);
     tycoonUi.closeModal();
+    aiPhoto.close();
     ui.setInspected(null);
     ui.closeDrawer();
     world.resetCamera(true);
@@ -727,6 +757,7 @@ ui = new OfficeUI({
     world.setSelection({});
     if (world.ceoRoam?.active) toggleCeoRoam(false);
     tycoonUi.closeModal();
+    aiPhoto.close();
     ui.setInspected(null);
     ui.closeDrawer();
     world.setTool({ mode: 'select' });
@@ -746,6 +777,7 @@ ui = new OfficeUI({
 window.addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
   const k = e.key.toLowerCase();
+  if (world.isModalOpen?.() && k !== 'escape') return;
   if ((e.ctrlKey || e.metaKey) && k === 'z') {
     e.preventDefault();
     undoLastRoomAction();
@@ -807,6 +839,7 @@ window.addEventListener('keydown', (e) => {
     world.setSelection({});
     if (world.ceoRoam?.active) toggleCeoRoam(false);
     tycoonUi.closeModal();
+    aiPhoto.close();
     ui.setInspected(null);
     ui.syncToolBanner(world.tool);
   } else if (k === ' ') {
@@ -848,7 +881,30 @@ window.addEventListener('keydown', (e) => {
     const btn = document.getElementById('toggle-heatmap');
     if (btn) btn.setAttribute('aria-pressed', String(next));
     audio.play('click');
+  } else if (k === 'p') {
+    audio.play('click');
+    aiPhoto.open();
   }
+});
+
+const aiPhoto = initAiPhotoMode({
+  world,
+  getState: () => state,
+  onToast: (msg, kind) => {
+    pushToast(state, msg, kind);
+    if (ui) ui.update(state);
+  },
+  onPauseChange: () => {
+    if (ui) ui.update(state);
+  },
+});
+document.getElementById('btn-ai-photo')?.addEventListener('click', () => {
+  audio.play('click');
+  aiPhoto.open();
+});
+document.getElementById('btn-ai-photo-quick')?.addEventListener('click', () => {
+  audio.play('click');
+  aiPhoto.open();
 });
 
 // Boot & main loop

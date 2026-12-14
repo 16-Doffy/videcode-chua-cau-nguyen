@@ -745,6 +745,7 @@ export class OfficeUI {
     } else {
       this.$modeBanner.hidden = true;
     }
+    document.body.classList.toggle('tool-active', !this.$modeBanner.hidden);
     this.syncDockActive(tool.mode);
   }
 
@@ -764,8 +765,8 @@ export class OfficeUI {
     el.className = `toast ${kind}`;
     el.textContent = text;
     this.$toasts.appendChild(el);
-    setTimeout(() => { el.remove(); }, 4200);
-    while (this.$toasts.children.length > 4) {
+    setTimeout(() => { el.remove(); }, 4000);
+    while (this.$toasts.children.length > 3) {
       this.$toasts.firstChild.remove();
     }
   }
@@ -855,7 +856,10 @@ export class OfficeUI {
       if (cache.pillText !== pillText) {
         cache.pillText = pillText;
         this.$eventPill.hidden = !pillText;
-        if (pillText) this.$eventPill.textContent = pillText;
+        if (pillText) {
+          this.$eventPill.textContent = pillText;
+          this.$eventPill.title = pillText;
+        }
       }
     }
     this.renderDilemma(state);
@@ -919,12 +923,26 @@ export class OfficeUI {
       if (this._dilemmaKey !== null) {
         this._dilemmaKey = null;
         this.$dilemma.hidden = true;
+        this.$dilemma.innerHTML = '';
+        if (this._dilemmaPaused) {
+          this._dilemmaPaused = false;
+          if (this.h.onModalPause) this.h.onModalPause(false);
+        }
       }
       return;
     }
-    const dKey = `${dil.id}:${state.admin ? 1 : 0}:${Math.floor(state.money / 500)}`;
+    // Freeze modal DOM once displayed (only re-render if affordability mask changes — never on day ticks!)
+    const affordMask = (dil.choices || []).map((ch) => {
+      const need = ch.money && ch.money < 0 ? (state.admin ? 0 : Math.abs(ch.money)) : 0;
+      return need > 0 && state.money < need ? '0' : '1';
+    }).join('');
+    const dKey = `${dil.id}:${affordMask}`;
     if (dKey === this._dilemmaKey) return;
     this._dilemmaKey = dKey;
+    if (!this._dilemmaPaused) {
+      this._dilemmaPaused = true;
+      if (this.h.onModalPause) this.h.onModalPause(true);
+    }
 
     const btns = (dil.choices || []).map((ch, idx) => {
       const needCost = ch.money && ch.money < 0 ? (state.admin ? 0 : Math.abs(ch.money)) : 0;
@@ -1281,6 +1299,7 @@ export class OfficeUI {
         if (l.prestige) chips.push(`<span class="chip good">+${l.prestige} Uy tín</span>`);
         if (l.comfort > 0) chips.push(`<span class="chip good">+${l.comfort} Tiện nghi</span>`);
         if (l.passiveMrr) chips.push(`<span class="chip blue">+$${l.passiveMrr}/ngày</span>`);
+        if (l.upkeep > 0) chips.push(`<span class="chip">Bảo trì $${l.upkeep}/ngày</span>`);
         return `
           <button type="button" class="item-card ${sel}" data-pick-land="${l.id}">
             <div>
@@ -1629,7 +1648,7 @@ export class OfficeUI {
                 <button type="button" class="btn-secondary" data-inspect-staff="${st.id}">Soi 3D</button>
                 <button type="button" class="btn-secondary" data-boost-id="${st.id}" title="Thưởng nóng +35 tinh thần, +25 năng lượng">Thưởng ($250)</button>
                 ${st.level < 5 ? `<button type="button" class="btn-primary" data-train-id="${st.id}">Đào tạo ($${trainCost})</button>` : '<span class="chip good">Max Lv.5</span>'}
-                <button type="button" class="btn-danger" data-fire-id="${st.id}">Cho nghỉ</button>
+                ${st.role === 'ceo' && s.staff.filter((x) => x.role === 'ceo').length <= 1 ? '<span class="chip blue" title="Không thể cho nghỉ CEO điều hành duy nhất">CEO Sáng lập</span>' : `<button type="button" class="btn-danger" data-fire-id="${st.id}">Cho nghỉ</button>`}
               </div>
             </div>`;
         }).join('') : '<p class="item-desc">Chưa có nhân viên nào. Hãy chuyển sang mục Tuyển dụng để chiêu mộ đội ngũ đầu tiên.</p>';
@@ -1699,7 +1718,7 @@ export class OfficeUI {
                   <span class="item-name">${esc(def.name)}</span>
                   <span class="chip ${ver > 0 ? 'good' : 'blue'}">${ver > 0 ? `+${moneyFmt(curMrr)}/ngày` : esc(def.genre)}</span>
                 </div>
-                <div class="prop-addr">${esc(def.genre)}${ps.users ? ` · ${ps.users.toLocaleString()} người dùng hoạt động` : ''}</div>
+                <div class="prop-addr">${ver > 0 ? `Phiên bản v${ver}.0${ps.lastReview ? ` · Review ${ps.lastReview}/10` : ''} · ${(ps.users || 0).toLocaleString('en-US')} người dùng` : 'Chưa phát hành · Bấm để mở Xưởng 3 Thanh Trượt'}</div>
                 <p class="item-desc">${esc(def.desc)}</p>
               </div>
               ${devProgressHtml}
@@ -1715,7 +1734,7 @@ export class OfficeUI {
 
         bodyHtml = `
           <div class="fin-grid" style="margin-bottom:10px">
-            <div class="fin-box"><small>Tổng người dùng (MAU)</small><b style="color:#6d28d9">${m.totalProductUsers.toLocaleString()}</b></div>
+            <div class="fin-box"><small>Tổng người dùng (MAU)</small><b style="color:#6d28d9">${m.totalProductUsers.toLocaleString('en-US')}</b></div>
             <div class="fin-box"><small>Doanh thu Sản phẩm / ngày</small><b style="color:#15803d">+${moneyFmt(m.productIncome)}</b></div>
             <div class="fin-box"><small>Buff doanh thu IP</small><b style="color:#0284c7">+${Math.round((m.productBoost || 0) * 100)}%</b></div>
             <div class="fin-box"><small>Sản phẩm đã ra mắt</small><b>${launchedCount}/${OWN_PRODUCT_ORDER.length}</b></div>
@@ -1900,7 +1919,7 @@ export class OfficeUI {
         <div class="insp-actions">
           <button type="button" class="btn-secondary" data-boost-id="${st.id}">Thưởng ($250)</button>
           ${st.level < 5 ? `<button type="button" class="btn-primary" data-train-id="${st.id}">Đào tạo ($${trainCost})</button>` : '<span class="chip good">Max Lv.5</span>'}
-          <button type="button" class="btn-danger" data-fire-id="${st.id}">Nghỉ việc</button>
+          ${st.role === 'ceo' && s.staff.filter((x) => x.role === 'ceo').length <= 1 ? '' : `<button type="button" class="btn-danger" data-fire-id="${st.id}">Nghỉ việc</button>`}
         </div>`;
       return;
     }

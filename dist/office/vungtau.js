@@ -6,6 +6,7 @@ import { createChibiCharacter } from './chibi.js';
 import { CITY_PROPERTIES, CITY_PROPERTY_ORDER, LAND_PLOTS, LAND_PLOT_ORDER } from './data.js';
 import {
   createRealisticTree, createGlowHalo, createAnimatedWaterMaterial, animateWaterMaterial,
+  applyPhotoPbrMaterial, loadPhotoPbrImage,
 } from '../shared/realism.js';
 
 const CITY_PACK_FILES = {
@@ -168,6 +169,31 @@ function makePaverTexture() {
   return tex;
 }
 
+function drawRoadMarkings(ctx, w, h, horizontal) {
+  const edge = Math.round(w * 0.04);
+  const lineW = Math.max(4, Math.round(w * 0.024));
+  const dashW = Math.max(6, Math.round(w * 0.032));
+  if (!horizontal) {
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillRect(edge, 0, lineW, h);
+    ctx.fillRect(w - edge - lineW, 0, lineW, h);
+    ctx.fillStyle = '#fbbf24';
+    const step = Math.round(h / 5);
+    for (let y = Math.round(step * 0.22); y < h; y += step) {
+      ctx.fillRect(Math.round((w - dashW) / 2), y, dashW, Math.round(step * 0.54));
+    }
+  } else {
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillRect(0, edge, w, lineW);
+    ctx.fillRect(0, h - edge - lineW, w, lineW);
+    ctx.fillStyle = '#fbbf24';
+    const step = Math.round(w / 5);
+    for (let x = Math.round(step * 0.22); x < w; x += step) {
+      ctx.fillRect(x, Math.round((h - dashW) / 2), Math.round(step * 0.54), dashW);
+    }
+  }
+}
+
 function makeRoadTex(horizontal = false) {
   const c = document.createElement('canvas');
   c.width = 256;
@@ -179,23 +205,25 @@ function makeRoadTex(horizontal = false) {
   for (let i = 0; i < 180; i++) {
     ctx.fillRect((i * 73) % 256, (i * 41) % 256, 3, 3);
   }
-  if (!horizontal) {
-    ctx.fillStyle = '#e2e8f0';
-    ctx.fillRect(10, 0, 6, 256);
-    ctx.fillRect(240, 0, 6, 256);
-    ctx.fillStyle = '#fbbf24';
-    for (let y = 12; y < 256; y += 52) ctx.fillRect(124, y, 8, 28);
-  } else {
-    ctx.fillStyle = '#e2e8f0';
-    ctx.fillRect(0, 10, 256, 6);
-    ctx.fillRect(0, 240, 256, 6);
-    ctx.fillStyle = '#fbbf24';
-    for (let x = 12; x < 256; x += 52) ctx.fillRect(x, 124, 28, 8);
-  }
+  drawRoadMarkings(ctx, 256, 256, horizontal);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = 4;
+  tex.anisotropy = 8;
+
+  // Upgrade road surface with Nano Banana 3 photorealistic asphalt tarmac + razor-sharp markings!
+  loadPhotoPbrImage('asphalt').then((img) => {
+    if (!img) return;
+    c.width = 512;
+    c.height = 512;
+    const g = c.getContext('2d');
+    g.drawImage(img, 0, 0, 512, 512);
+    // Slight rich coastal road darkening so golden centerlines & headlights pop!
+    g.fillStyle = 'rgba(15, 23, 42, 0.22)';
+    g.fillRect(0, 0, 512, 512);
+    drawRoadMarkings(g, 512, 512, horizontal);
+    tex.needsUpdate = true;
+  });
   return tex;
 }
 
@@ -396,8 +424,10 @@ export class VungTauCity {
     this.heatmapGroup = new THREE.Group();
     this.heatmapGroup.visible = false;
 
-    this.lawnMat = new THREE.MeshStandardMaterial({ map: makeLawnTexture(), roughness: 0.92 });
-    this.paverMat = new THREE.MeshStandardMaterial({ map: makePaverTexture(), roughness: 0.88 });
+    this.lawnMat = new THREE.MeshStandardMaterial({ map: makeLawnTexture(), color: '#e8f5e0', roughness: 0.9 });
+    this.paverMat = new THREE.MeshStandardMaterial({ map: makePaverTexture(), color: '#faf6ef', roughness: 0.84 });
+    applyPhotoPbrMaterial(this.lawnMat, 'grass', { repeatX: 14, repeatY: 14, bumpScale: 0.055 });
+    applyPhotoPbrMaterial(this.paverMat, 'paver', { repeatX: 16, repeatY: 16, bumpScale: 0.045 });
 
     this.buildTerrainAndBeach();
     this.buildHorizonBackdrop();
@@ -452,10 +482,12 @@ export class VungTauCity {
       new THREE.MeshStandardMaterial({ color: '#7aaa6c', roughness: 0.9, flatShading: true }),
     ];
     const hills = [
-      [-104, -84, 32, 18, 0], [-68, -90, 38, 26, 1], [-24, -96, 40, 24, 2],
-      [22, -96, 42, 28, 0], [68, -90, 38, 23, 1], [106, -84, 32, 18, 2],
-      [-92, -56, 24, 14, 1], [94, -56, 26, 15, 0],
-      [-94, -14, 22, 12, 2], [96, -14, 24, 13, 1],
+      // Distant Northern Nui Lon mountain chain (z <= -104, well behind all 6 Mega Land Plots!)
+      [-126, -104, 34, 22, 0], [-74, -108, 38, 28, 1], [-24, -112, 42, 26, 2],
+      [24, -112, 42, 30, 0], [74, -108, 38, 25, 1], [126, -104, 34, 22, 2],
+      // Scenic far East & West framing ridges (|x| >= 134 so zero clipping into plot_east_hub / plot_west_hill / highways!)
+      [-136, -62, 26, 17, 1], [136, -62, 26, 18, 0],
+      [-138, -8, 24, 15, 2], [138, -8, 24, 15, 1],
     ];
     for (const [hx, hz, rad, h, mi] of hills) {
       const m = new THREE.Mesh(new THREE.ConeGeometry(rad, h, 8), hillMats[mi]);
@@ -467,9 +499,11 @@ export class VungTauCity {
     }
 
     // Lush rolling meadow carpet extending smoothly behind city blocks into the hills
+    const backMeadowMat = new THREE.MeshStandardMaterial({ color: '#c4dfad', roughness: 0.94 });
+    applyPhotoPbrMaterial(backMeadowMat, 'grass', { repeatX: 38, repeatY: 14, bumpScale: 0.045 });
     const backMeadow = new THREE.Mesh(
       new THREE.PlaneGeometry(460, 170),
-      new THREE.MeshStandardMaterial({ color: '#7ea968', roughness: 0.95 }),
+      backMeadowMat,
     );
     backMeadow.rotation.x = -Math.PI / 2;
     backMeadow.position.set(0, -0.11, -134);
@@ -524,7 +558,8 @@ export class VungTauCity {
     }
 
     // 5. White-Stone Seawall Retaining Embankment & Coastal Balustrade (Z = 40.2)
-    const wallStoneMat = new THREE.MeshStandardMaterial({ color: '#e7e2d8', roughness: 0.8 });
+    const wallStoneMat = new THREE.MeshStandardMaterial({ color: '#f2ede3', roughness: 0.78 });
+    applyPhotoPbrMaterial(wallStoneMat, 'paver', { repeatX: 52, repeatY: 1, bumpScale: 0.035 });
     const wallCapMat = new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.65 });
     const railMat = new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.5, metalness: 0.35 });
 
@@ -582,18 +617,22 @@ export class VungTauCity {
     }
 
     // 6. Lower Bai Sau Golden Beach Strip (y = -0.62 — distinctly lower than city & office!)
+    const sandMat = new THREE.MeshStandardMaterial({ color: '#fff3d6', roughness: 0.9 });
+    applyPhotoPbrMaterial(sandMat, 'sand', { repeatX: 40, repeatY: 2.5, bumpScale: 0.055 });
     const sand = new THREE.Mesh(
       new THREE.BoxGeometry(440, 0.36, 14.2),
-      new THREE.MeshStandardMaterial({ color: '#f0d7a0', roughness: 0.93 }),
+      sandMat,
     );
     sand.position.set(0, -0.78, 47.0); // top = -0.60
     sand.receiveShadow = true;
     this.root.add(sand);
 
-    // Wet sand shoreline transition
+    // Wet sand shoreline transition (glossy damp sheen catching coastal sky reflections!)
+    const wetSandMat = new THREE.MeshStandardMaterial({ color: '#d9bc86', roughness: 0.34, metalness: 0.06 });
+    applyPhotoPbrMaterial(wetSandMat, 'sand', { repeatX: 40, repeatY: 1, bumpScale: 0.03 });
     const wetSand = new THREE.Mesh(
       new THREE.PlaneGeometry(440, 3.2),
-      new THREE.MeshStandardMaterial({ color: '#d4b278', roughness: 0.62 }),
+      wetSandMat,
     );
     wetSand.rotation.x = -Math.PI / 2;
     wetSand.position.set(0, -0.68, 54.4);
@@ -627,13 +666,14 @@ export class VungTauCity {
     // West:  Duong Ha Long (X = -30.7)
     const roadTexH = makeRoadTex(true);
     roadTexH.repeat.set(30, 1);
-    const roadMatH = new THREE.MeshStandardMaterial({ map: roadTexH, roughness: 0.86 });
+    const roadMatH = new THREE.MeshStandardMaterial({ map: roadTexH, bumpMap: roadTexH, bumpScale: 0.026, roughness: 0.78 });
 
     const roadTexV = makeRoadTex(false);
     roadTexV.repeat.set(1, 20);
-    const roadMatV = new THREE.MeshStandardMaterial({ map: roadTexV, roughness: 0.86 });
+    const roadMatV = new THREE.MeshStandardMaterial({ map: roadTexV, bumpMap: roadTexV, bumpScale: 0.026, roughness: 0.78 });
 
-    const asphaltMat = new THREE.MeshStandardMaterial({ color: '#47505c', roughness: 0.86 });
+    const asphaltMat = new THREE.MeshStandardMaterial({ color: '#bcc4ce', roughness: 0.8 });
+    applyPhotoPbrMaterial(asphaltMat, 'asphalt', { repeatX: 2, repeatY: 2, bumpScale: 0.03 });
 
     // East-West boulevards (Thuy Van at Z=30.7, Le Hong Phong at Z=-30.7)
     for (const rz of [30.7, -30.7]) {
@@ -1422,14 +1462,37 @@ export class VungTauCity {
             g.add(bowl, roofDome, ring);
             topH = 9.5 * scY;
           } else {
-            const b1 = new THREE.Mesh(new THREE.BoxGeometry(19, 6.2 * scY, 16), whiteMat);
-            b1.position.y = 3.1 * scY;
-            const glassFront = new THREE.Mesh(new THREE.BoxGeometry(17.5, 5.0 * scY, 16.4), glassBlue);
-            glassFront.position.y = 3.2 * scY;
-            const crown = new THREE.Mesh(new THREE.BoxGeometry(19.6, 0.6, 16.6), goldMat);
-            crown.position.y = 6.2 * scY + 0.3;
-            g.add(b1, glassFront, crown);
-            topH = 6.2 * scY + 3.5;
+            // Luxury Multi-Tier Glass Atrium Grand Mall with stepped terraces, arched skylight dome & palm plaza!
+            const podium = new THREE.Mesh(new THREE.BoxGeometry(20.5, 3.2 * scY, 16.5), whiteMat);
+            podium.position.y = 1.6 * scY;
+            podium.castShadow = true;
+            const podiumGlass = new THREE.Mesh(new THREE.BoxGeometry(18.6, 2.3 * scY, 16.9), glassBlue);
+            podiumGlass.position.y = 1.6 * scY;
+            const upperWing = new THREE.Mesh(new THREE.BoxGeometry(15.5, 3.4 * scY, 12.2), whiteMat);
+            upperWing.position.set(0, 4.7 * scY, -1.2);
+            upperWing.castShadow = true;
+            const upperGlass = new THREE.Mesh(new THREE.BoxGeometry(14.0, 2.6 * scY, 12.6), glassBlue);
+            upperGlass.position.set(0, 4.7 * scY, -1.2);
+            const atriumDome = new THREE.Mesh(
+              new THREE.CylinderGeometry(3.8, 3.8, 12.4, 14, 1, false, 0, Math.PI),
+              glassBlue,
+            );
+            atriumDome.rotation.z = Math.PI / 2;
+            atriumDome.rotation.y = Math.PI / 2;
+            atriumDome.position.set(0, 6.4 * scY, -1.2);
+            const goldBand1 = new THREE.Mesh(new THREE.BoxGeometry(21.0, 0.36, 17.0), goldMat);
+            goldBand1.position.y = 3.2 * scY;
+            const goldBand2 = new THREE.Mesh(new THREE.BoxGeometry(16.0, 0.36, 12.8), accentMat);
+            goldBand2.position.set(0, 6.4 * scY, -1.2);
+            const canopy = new THREE.Mesh(new THREE.BoxGeometry(8.5, 0.3, 3.2), slateMat);
+            canopy.position.set(0, 2.4, 9.2);
+            g.add(podium, podiumGlass, upperWing, upperGlass, atriumDome, goldBand1, goldBand2, canopy);
+            for (const px of [-8.2, 8.2]) {
+              const palm = createPalmTree(0.9, px * 0.02);
+              palm.position.set(px, 0.15, 8.6);
+              g.add(palm);
+            }
+            topH = 9.2 * scY + 2.8;
           }
         } else if (bpId === 'ai_datacenter') {
           for (const bx of [-5.5, 5.5]) {
@@ -1640,10 +1703,11 @@ export class VungTauCity {
   }
 
   buildOffshoreBoats() {
+    // Distinct non-overlapping offshore sea lanes so boats never clip through each other!
     const defs = [
-      { key: 'watercraft/boat-sail-a', z: 69, dir: 1, spd: 1.75, x: -32 },
-      { key: 'watercraft/boat-speed-a', z: 63, dir: -1, spd: 3.2, x: 24 },
-      { key: 'watercraft/boat-fishing-small', z: 77, dir: 1, spd: 1.25, x: 8 },
+      { key: 'watercraft/boat-speed-a', z: 62, dir: -1, spd: 3.1, x: 28 },
+      { key: 'watercraft/boat-sail-a', z: 72, dir: 1, spd: 1.75, x: -36 },
+      { key: 'watercraft/boat-fishing-small', z: 82, dir: 1, spd: 1.25, x: 10 },
     ];
     defs.forEach((d, i) => {
       const b = cloneCityAsset(d.key, 1.0);

@@ -154,6 +154,32 @@ export function seedUpperFloorLayout(state, floor) {
     else if (floor >= 5 && c.rm !== 'reception') nextRm = 'ceo';
     dst[tileIndex(c.x, c.z)] = nextRm || mainTheme;
   }
+
+  // Seed 3 themed starter furnishings on the newly built upper floor (away from the elevator pad) so Floors 2-5 immediately feel alive!
+  if (Array.isArray(state.furniture) && !state.furniture.some((f) => (f.floor || 1) === floor)) {
+    const elev = findElevatorTile(state, floor);
+    const starterByFloor = {
+      2: ['dev_station', 'dev_station', 'potted_plant'],
+      3: ['sales_desk', 'sales_desk', 'potted_plant'],
+      4: ['dev_station', 'server_rack', 'potted_plant'],
+      5: ['ceo_desk', 'trophy_case', 'potted_plant'],
+    };
+    const picks = starterByFloor[floor] || ['dev_station', 'potted_plant'];
+    const used = new Set([tileIndex(elev.x, elev.z)]);
+    for (const fType of picks) {
+      const def = FURNITURE[fType];
+      if (!def) continue;
+      for (const c of chosen.slice(2)) {
+        if (Math.hypot(c.x - elev.x, c.z - elev.z) < 2) continue;
+        const cells = furnitureFootprint(fType, c.x, c.z, 0);
+        if (cells.every((pt) => inBounds(pt.x, pt.z) && dst[tileIndex(pt.x, pt.z)] && !used.has(tileIndex(pt.x, pt.z)))) {
+          state.furniture.push({ id: allocId(state, 'furn'), type: fType, floor, x: c.x, z: c.z, rot: 0 });
+          for (const pt of cells) used.add(tileIndex(pt.x, pt.z));
+          break;
+        }
+      }
+    }
+  }
   return dst;
 }
 
@@ -693,7 +719,11 @@ export function launchCityCampaign(state, campaignId) {
   };
   if (!state.campaignCooldowns) state.campaignCooldowns = {};
   state.campaignCooldowns[campaignId] = def.cooldownDays;
-  if (def.fireworks) state.fireworksQueue = (state.fireworksQueue || 0) + 14;
+  if (def.fireworks) {
+    state.fireworksQueue = (state.fireworksQueue || 0) + 18;
+    // Automatically transition sky to coastal night so the 3D fireworks erupt brilliantly over Bai Sau!
+    state.lighting = 'night';
+  }
   pushToast(state, `🎆 Khai mạc "${def.name}"! (+${def.repGain} Uy tín · ${def.desc})`, 'good');
   checkGoals(state);
   return { ok: true, campaign: state.activeCampaign, cost };
@@ -779,7 +809,7 @@ export function hireSsrCandidate(state, ssrId) {
   if (state.money < cost) return { ok: false, reason: `Thiếu phí chiêu mộ SSR (cần $${cost.toLocaleString()})` };
   state.money -= cost;
   state.stats.totalSpent += cost;
-  const hired = hireStaff(state, cand.role, { free: true, name: cand.name, level: cand.level, trait: cand.trait });
+  const hired = hireStaff(state, cand.role, { free: true, name: cand.name, level: cand.level, trait: cand.trait, model: cand.model || null });
   if (hired.ok && hired.staff) {
     hired.staff.ssrId = ssrId;
     hired.staff.isSsr = true;
@@ -828,7 +858,8 @@ export function dismissProductReview(state) {
 
 export function triggerNextDilemma(state) {
   if (state.pendingDilemma) return state.pendingDilemma;
-  const pool = CEO_DILEMMAS.filter((d) => d.id !== state.lastDilemmaId);
+  const highMorale = avgMorale(state) >= 92;
+  const pool = CEO_DILEMMAS.filter((d) => d.id !== state.lastDilemmaId && !(highMorale && d.id === 'dil_team_retreat'));
   const pick = pool[Math.floor(Math.random() * pool.length)] || CEO_DILEMMAS[0];
   if (!pick) return null;
   state.pendingDilemma = pick;
@@ -881,7 +912,7 @@ export function resolveDilemma(state, choiceIdx) {
   if (ch.fireworks) state.fireworksQueue = (state.fireworksQueue || 0) + 10;
 
   state.pendingDilemma = null;
-  state.dilemmaCooldown = 3;
+  state.dilemmaCooldown = 8;
   pushToast(state, ch.toast || 'Đã thực thi quyết định điều hành CEO!', 'good');
   checkGoals(state);
   return { ok: true, choice: ch };
@@ -1415,17 +1446,17 @@ function findSpawnTile(state, preferredRoom = 'reception', floor = 1) {
   return candidates[0] || { x: Math.floor(GRID.SIZE / 2), z: Math.floor(GRID.SIZE / 2) };
 }
 
-export function hireStaff(state, role, { free = false, name = null, level = 1, snapToDesk = false, floor = null, trait = null } = {}) {
+export function hireStaff(state, role, { free = false, name = null, level = 1, snapToDesk = false, floor = null, trait = null, model = null } = {}) {
   const roleDef = ROLES[role];
   if (!roleDef) return { ok: false, reason: 'Vai trò không hợp lệ' };
   const cost = free || state.admin ? 0 : roleDef.hireCost;
-  if (state.money < cost) return { ok: false, reason: `Thiếu tiền tuyển dụng (cần $${cost.toLocaleString()})` };
+  if (state.money < cost) return { ok: false, reason: `Thiếu tiền tuyển dụng (cần $${cost.toLocaleString('en-US')})` };
 
   const usedNames = new Set(state.staff.map((s) => s.name));
   let chosenName = name || STAFF_NAMES.find((n) => !usedNames.has(n));
   if (!chosenName) chosenName = `${roleDef.short} #${state.staff.length + 1}`;
 
-  const model = roleDef.models[state.staff.length % roleDef.models.length];
+  const chosenModel = model || roleDef.models[state.staff.length % roleDef.models.length];
   const reqFloor = Math.max(1, Math.min(state.hqFloors || 1, Math.floor(floor ?? (state.activeFloor || 1))));
   const spawnFloor = countFloorTiles(state, reqFloor) > 0 ? reqFloor : 1;
   const spawn = findSpawnTile(state, 'reception', spawnFloor);
@@ -1439,7 +1470,7 @@ export function hireStaff(state, role, { free = false, name = null, level = 1, s
     name: chosenName,
     role,
     trait: chosenTrait,
-    model,
+    model: chosenModel,
     level,
     floor: spawnFloor,
     salary: Math.round(roleDef.salary * (1 + (level - 1) * 0.25)),
@@ -1527,6 +1558,11 @@ export function boostStaff(state, staffId) {
 export function fireStaff(state, staffId) {
   const idx = state.staff.findIndex((s) => s.id === staffId);
   if (idx < 0) return { ok: false, reason: 'Không tìm thấy nhân viên' };
+  const target = state.staff[idx];
+  if (target.role === 'ceo' && state.staff.filter((x) => x.role === 'ceo').length <= 1) {
+    pushToast(state, 'Không thể cho nghỉ CEO điều hành duy nhất của công ty!', 'warn');
+    return { ok: false, reason: 'Không thể cho nghỉ CEO điều hành duy nhất của công ty!' };
+  }
   const [removed] = state.staff.splice(idx, 1);
   assignDesks(state);
   pushToast(state, `${removed.name} đã rời công ty.`, 'info');
@@ -2025,7 +2061,7 @@ export function tick(state, realDt) {
     if (ty.activeCrisis.timer <= 0) {
       resolveCrisis(state, 'fail', pushToast);
     }
-  } else if (!state.pendingDilemma && !ty.pendingReview && state.staff.length >= 2) {
+  } else if (!state.pendingDilemma && !ty.pendingReview && state.day >= 3 && state.staff.length >= 2) {
     ty.crisisCooldown -= Math.min(realDt, 0.1);
     if (ty.crisisCooldown <= 0) {
       spawnRandomCrisis(state, pushToast);

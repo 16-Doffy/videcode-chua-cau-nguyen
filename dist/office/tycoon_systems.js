@@ -8,6 +8,17 @@
 // - Kairosoft / Gacha: Staff Traits & SSR Headhunter
 
 export const STOCK_TICKERS = {
+  THIRD: {
+    id: 'THIRD',
+    name: 'Third’s Studio Holdings',
+    sector: 'Cổ phiếu Công ty Bạn',
+    isPlayerStock: true,
+    color: '#16a34a',
+    basePrice: 140,
+    volatility: 0.045,
+    dividendRate: 0.011,
+    desc: 'Cổ phiếu chính thức của tập đoàn bạn sau IPO — tăng trưởng theo Uy tín, Thị phần & Điểm Review sản phẩm!',
+  },
   APEX: {
     id: 'APEX',
     name: 'Apex Real Estate',
@@ -73,7 +84,7 @@ export const STOCK_TICKERS = {
   },
 };
 
-export const STOCK_ORDER = ['APEX', 'NOVA', 'OCEA', 'VTOUR', 'AICHIP', 'BTCV'];
+export const STOCK_ORDER = ['THIRD', 'APEX', 'NOVA', 'OCEA', 'VTOUR', 'AICHIP', 'BTCV'];
 
 export const AI_RIVALS = {
   rival_apex: {
@@ -273,10 +284,46 @@ export const MARKET_TRENDS = [
 ];
 
 export const CRITICS = [
-  { name: 'TechVN Review', focus: 'tech' },
-  { name: 'DesignPulse Asia', focus: 'ux' },
-  { name: 'ViralMetrics', focus: 'viral' },
-  { name: 'Forbes Tech Global', focus: 'overall' },
+  {
+    name: 'TechVN Review',
+    focus: 'tech',
+    quotes: {
+      goty: 'Kiến trúc công nghệ xuất thần! Tốc độ xử lý & độ ổn định vượt chuẩn quốc tế!',
+      great: 'Nền tảng kỹ thuật rất chắc tay, tối ưu hiệu năng ấn tượng trên mọi thiết bị.',
+      ok: 'Công nghệ vận hành ổn định nhưng vẫn còn dư địa tăng tỷ trọng Tech lõi.',
+      low: 'Độ hoàn thiện kỹ thuật chưa tương xứng — nên tăng thanh Công nghệ lõi ở bản sau!',
+    },
+  },
+  {
+    name: 'DesignPulse Asia',
+    focus: 'ux',
+    quotes: {
+      goty: 'Kiệt tác UI/UX! Giao diện mượt như nhung, người dùng mới mở lên là mê ngay!',
+      great: 'Thiết kế tinh tế, bố cục trực quan và trải nghiệm tương tác cực kỳ cuốn hút.',
+      ok: 'Thẩm mỹ ổn nhưng luồng người dùng có thể gọn gàng và bóng bẩy hơn nữa.',
+      low: 'Trải nghiệm người dùng hơi gượng — hãy ưu tiên thêm thanh UI/UX ở phiên bản tới!',
+    },
+  },
+  {
+    name: 'ViralMetrics',
+    focus: 'viral',
+    quotes: {
+      goty: 'Cơn bão mạng xã hội! Tốc độ lan tỏa & giữ chân người dùng phá kỷ lục toàn ngành!',
+      great: 'Chiến dịch ra mắt tạo tiếng vang lớn, cộng đồng chia sẻ rầm rộ từ ngày đầu.',
+      ok: 'Độ phủ truyền thông ở mức khá, tăng thêm điểm Marketing sẽ bùng nổ mạnh hơn.',
+      low: 'Ít người biết tới ngày ra mắt — hãy phân bổ thêm ngân sách Marketing Viral!',
+    },
+  },
+  {
+    name: 'Forbes Tech Global',
+    focus: 'overall',
+    quotes: {
+      goty: 'SIÊU PHẨM GOTY! Third’s Studio chính thức định hình lại bản đồ công nghệ khu vực!',
+      great: 'Cú hích thương mại xuất sắc — định giá tập đoàn và doanh thu định kỳ tăng mạnh.',
+      ok: 'Sản phẩm thương mại tốt, cần cân chỉnh tỷ lệ Tech/UX/Viral sát thị hiếu hơn.',
+      low: 'Chưa tạo đột phá doanh thu như kỳ vọng — hãy theo sát Hot Trend thị trường!',
+    },
+  },
 ];
 
 // Staff Traits (Kairosoft / Software Inc. personality!)
@@ -292,10 +339,10 @@ export const STAFF_TRAITS = {
 export const TRAIT_KEYS = Object.keys(STAFF_TRAITS);
 
 export const SSR_CANDIDATES = [
-  { id: 'ssr_linh', name: 'Dr. Thiên Minh', role: 'dev', level: 4, trait: 'genius', cost: 14500, title: 'Cựu Kiến trúc sư AI Silicon Valley' },
-  { id: 'ssr_vy', name: 'Tường Vy (SSR)', role: 'designer', level: 4, trait: 'comedian', cost: 13500, title: 'Giám đốc Nghệ thuật từng đoạt RedDot' },
-  { id: 'ssr_khang', name: 'Vĩnh Khang (SSR)', role: 'sales', level: 4, trait: 'rainmaker', cost: 14000, title: 'Bậc thầy tăng trưởng triệu người dùng' },
-  { id: 'ssr_quynh', name: 'Bảo Quỳnh (SSR)', role: 'ceo', level: 5, trait: 'workaholic', cost: 22000, title: 'Nữ tướng điều hành Kỳ Lân công nghệ' },
+  { id: 'ssr_linh', name: 'Dr. Thiên Minh (SSR)', role: 'dev', level: 4, trait: 'genius', model: 'character-male-c', cost: 14500, title: 'Cựu Kiến trúc sư AI Silicon Valley' },
+  { id: 'ssr_vy', name: 'Tường Vy (SSR)', role: 'designer', level: 4, trait: 'comedian', model: 'character-female-c', cost: 13500, title: 'Giám đốc Nghệ thuật từng đoạt RedDot' },
+  { id: 'ssr_khang', name: 'Vĩnh Khang (SSR)', role: 'sales', level: 4, trait: 'rainmaker', model: 'character-male-d', cost: 14000, title: 'Bậc thầy tăng trưởng triệu người dùng' },
+  { id: 'ssr_quynh', name: 'Bảo Quỳnh (SSR)', role: 'ceo', level: 5, trait: 'workaholic', model: 'character-female-a', cost: 22000, title: 'Nữ tướng điều hành Kỳ Lân công nghệ' },
 ];
 
 export function createTycoonState() {
@@ -474,10 +521,16 @@ export function tickStockMarket(state, dt) {
   for (const sym of STOCK_ORDER) {
     const def = STOCK_TICKERS[sym];
     const st = t.stocks[sym];
+    if (def.isPlayerStock && !t.ipoDone) continue;
     st.prevPrice = st.price;
 
     // Mean reversion + random walk + live world synergy!
-    let drift = (def.basePrice - st.price) / def.basePrice * 0.08;
+    let targetBase = def.basePrice;
+    if (def.isPlayerStock) {
+      const share = getPlayerMarketShare(state);
+      targetBase = Math.max(95, 110 + (state.reputation || 0) * 0.16 + share * 1.4);
+    }
+    let drift = (targetBase - st.price) / targetBase * 0.08;
     if (sym === 'VTOUR' || sym === 'OCEA') {
       if (isFest) drift += 0.045;
       if (isRain) drift -= 0.025;
@@ -489,7 +542,7 @@ export function tickStockMarket(state, dt) {
       drift += 0.025; // Your subsidiary performs well!
     }
     const shock = (Math.random() * 2 - 1) * def.volatility;
-    const next = Math.max(def.basePrice * 0.28, Math.min(def.basePrice * 3.8, st.price * (1 + drift + shock)));
+    const next = Math.max(targetBase * 0.28, Math.min(targetBase * 3.8, st.price * (1 + drift + shock)));
     st.price = Math.round(next * 10) / 10;
     st.history.push(st.price);
     if (st.history.length > 20) st.history.shift();
@@ -501,21 +554,30 @@ export function buyStock(state, sym, qty, pushToast) {
   const def = STOCK_TICKERS[sym];
   const st = t.stocks[sym];
   if (!def || !st) return { ok: false, reason: 'Mã cổ phiếu không hợp lệ' };
+  if (def.isPlayerStock && !t.ipoDone) {
+    return { ok: false, reason: 'Hãy bấm Lên Sàn IPO [THIRD] trước để giao dịch cổ phiếu công ty bạn!' };
+  }
   const tb = computeTechBonuses(state);
   const maxAllowed = def.rivalId ? AI_RIVALS[def.rivalId].totalShares - st.owned : 999999;
   const amount = Math.max(1, Math.min(maxAllowed, Math.floor(qty)));
   if (amount <= 0) return { ok: false, reason: 'Bạn đã nắm giữ 100% cổ phần công ty này!' };
 
+  // Realistic market impact / price slippage on large bulk accumulation!
+  const slippageMult = 1 + Math.min(0.18, (amount / 100) * 0.032);
+  const execPrice = Math.round(st.price * slippageMult * 10) / 10;
   const feeMult = tb.stockFeeZero ? 1.0 : 1.01;
-  const rawCost = Math.round(amount * st.price * feeMult);
+  const rawCost = Math.round(amount * execPrice * feeMult);
   const cost = state.admin ? 0 : rawCost;
-  if (state.money < cost) return { ok: false, reason: `Thiếu tiền mua ${amount} CP ${sym} (cần $${cost.toLocaleString()})` };
+  if (state.money < cost) return { ok: false, reason: `Thiếu tiền mua ${amount} CP ${sym} (cần $${cost.toLocaleString('en-US')})` };
 
   const prevTotal = st.owned * st.avgCost;
   state.money -= cost;
   state.stats.totalSpent += cost;
   st.owned += amount;
-  st.avgCost = Math.round(((prevTotal + amount * st.price) / st.owned) * 10) / 10;
+  st.avgCost = Math.round(((prevTotal + amount * execPrice) / st.owned) * 10) / 10;
+  // Market price ticks up slightly after a big buy order
+  st.prevPrice = st.price;
+  st.price = Math.round(st.price * (1 + Math.min(0.14, (amount / 100) * 0.025)) * 10) / 10;
 
   // Check Hostile Takeover (>= 51% of rival shares!)
   let takeoverMsg = '';
@@ -529,11 +591,11 @@ export function buyStock(state, sym, qty, pushToast) {
       t.ceoStats.takeovers = (t.ceoStats.takeovers || 0) + 1;
       state.reputation += 220;
       state.fireworksQueue = (state.fireworksQueue || 0) + 14;
-      takeoverMsg = ` 🏆 THÂU TÓM THÀNH CÔNG ${rdef.name.toUpperCase()} (${pct.toFixed(0)}%)! Trở thành công ty con nộp +$${rdef.subsidiaryDaily.toLocaleString()}/ngày!`;
+      takeoverMsg = ` 🏆 THÂU TÓM THÀNH CÔNG ${rdef.name.toUpperCase()} (${pct.toFixed(0)}%)! Giữ ≥510 CP để nhận +$${rdef.subsidiaryDaily.toLocaleString('en-US')}/ngày!`;
     }
   }
   if (pushToast) {
-    pushToast(state, `📈 Mua ${amount} CP ${sym} giá $${st.price}${takeoverMsg}`, 'good');
+    pushToast(state, `📈 Mua ${amount} CP ${sym} giá $${execPrice.toFixed(1)}${takeoverMsg}`, 'good');
   }
   return { ok: true, sym, amount, cost, owned: st.owned };
 }
@@ -543,7 +605,15 @@ export function sellStock(state, sym, qty, pushToast) {
   const def = STOCK_TICKERS[sym];
   const st = t.stocks[sym];
   if (!def || !st || st.owned <= 0) return { ok: false, reason: 'Bạn không nắm giữ cổ phiếu này' };
-  const amount = Math.max(1, Math.min(st.owned, Math.floor(qty)));
+
+  // Seal Hostile Takeover Exploit: must retain >= 510 controlling shares (51%) for annexed subsidiaries!
+  const minHold = (def.rivalId && t.rivals[def.rivalId]?.annexed) ? Math.ceil(AI_RIVALS[def.rivalId].totalShares * 0.51) : 0;
+  const sellable = Math.max(0, st.owned - minHold);
+  if (sellable <= 0) {
+    return { ok: false, reason: `Cần giữ tối thiểu ${minHold} CP (51%) để duy trì quyền kiểm soát Công ty con ${AI_RIVALS[def.rivalId].name}!` };
+  }
+
+  const amount = Math.max(1, Math.min(sellable, Math.floor(qty)));
   const proceeds = Math.round(amount * st.price);
   const profit = Math.round((st.price - st.avgCost) * amount);
   st.owned -= amount;
@@ -552,7 +622,7 @@ export function sellStock(state, sym, qty, pushToast) {
   state.stats.totalEarned += Math.max(0, profit);
   if (pushToast) {
     const sign = profit >= 0 ? '+' : '';
-    pushToast(state, `💵 Bán ${amount} CP ${sym} thu $${proceeds.toLocaleString()} (Lãi/Lỗ: ${sign}$${profit.toLocaleString()})`, profit >= 0 ? 'good' : 'info');
+    pushToast(state, `💵 Bán ${amount} CP ${sym} thu $${proceeds.toLocaleString('en-US')} (Lãi/Lỗ: ${sign}$${profit.toLocaleString('en-US')})`, profit >= 0 ? 'good' : 'info');
   }
   return { ok: true, proceeds, profit };
 }
@@ -563,15 +633,25 @@ export function launchCompanyIpo(state, pushToast) {
   if (!state.admin && state.reputation < 350) {
     return { ok: false, reason: `Cần ít nhất 350 Uy tín để lên sàn IPO (hiện có ${Math.round(state.reputation)})` };
   }
-  const raise = Math.round(120000 + state.reputation * 260 + (state.hqFloors || 1) * 35000);
+  const raise = Math.round(95000 + state.reputation * 180 + (state.hqFloors || 1) * 25000);
   t.ipoDone = true;
   t.ipoValuation = raise * 4;
+  // Seed live [THIRD] stock listing with 100 founder shares!
+  const initPrice = Math.round((115 + state.reputation * 0.16) * 10) / 10;
+  t.stocks.THIRD = {
+    price: initPrice,
+    prevPrice: initPrice,
+    history: Array.from({ length: 12 }, (_, i) => Math.round((initPrice * (0.9 + i * 0.01)) * 10) / 10),
+    owned: 100,
+    avgCost: initPrice,
+  };
   state.money += raise;
   state.stats.totalEarned += raise;
-  state.reputation += 180;
-  state.fireworksQueue = (state.fireworksQueue || 0) + 16;
+  state.reputation += 140;
+  state.fireworksQueue = (state.fireworksQueue || 0) + 14;
+  t.marketNews = `🔔 Third’s Studio chính thức niêm yết mã [THIRD] giá $${initPrice}/CP — gọi vốn +$${raise.toLocaleString('en-US')}!`;
   if (pushToast) {
-    pushToast(state, `🔔 RUNG CHUÔNG IPO THÀNH CÔNG! Mã [THIRD] gọi vốn thành công +$${raise.toLocaleString()}!`, 'good');
+    pushToast(state, `🔔 RUNG CHUÔNG IPO THÀNH CÔNG! Mã [THIRD] lên sàn giá $${initPrice} (+$${raise.toLocaleString('en-US')} & 100 CP sáng lập)!`, 'good');
   }
   return { ok: true, raise, valuation: t.ipoValuation };
 }
@@ -661,13 +741,16 @@ export function evaluateProductReview(state, productId, sliders, version) {
   const base = 5.4 + accuracy * 3.8 + (trendHit ? 0.8 : 0) + Math.min(0.6, version * 0.12);
 
   const scores = CRITICS.map((cr) => {
-    const jitter = (Math.random() - 0.45) * 1.1;
-    const sc = Math.max(3.5, Math.min(10, Math.round((base + jitter) * 10) / 10));
-    let quote = 'Sản phẩm ổn định, có tiềm năng phát triển.';
-    if (sc >= 9.2) quote = 'SIÊU PHẨM ĐỈNH CAO! Thay đổi hoàn toàn thị trường công nghệ!';
-    else if (sc >= 8.0) quote = 'Chất lượng xuất sắc, trải nghiệm cực kỳ cuốn hút!';
-    else if (sc >= 6.8) quote = 'Khá tốt nhưng tỷ lệ Công nghệ/UX vẫn có thể tối ưu hơn.';
-    else quote = 'Phân bổ ưu tiên chưa hợp thị hiếu — hãy điều chỉnh thanh trượt ở bản sau!';
+    // Domain-weighted scoring so TechVN reacts strongly to Tech slider, DesignPulse to UX, ViralMetrics to Viral!
+    let focusBonus = 0;
+    if (cr.focus !== 'overall' && prof.ideal[cr.focus] !== undefined) {
+      const fDiff = Math.abs((s[cr.focus] || 33) - prof.ideal[cr.focus]);
+      focusBonus = Math.max(-0.9, 0.55 - fDiff * 0.045);
+    }
+    const jitter = (Math.random() - 0.48) * 0.7;
+    const sc = Math.max(3.5, Math.min(10, Math.round((base + focusBonus + jitter) * 10) / 10));
+    const tier = sc >= 9.0 ? 'goty' : sc >= 7.8 ? 'great' : sc >= 6.6 ? 'ok' : 'low';
+    const quote = cr.quotes[tier];
     return { critic: cr.name, score: sc, quote };
   });
 
@@ -746,15 +829,16 @@ export function resolveCrisis(state, outcome, pushToast) {
     return { ok: true, bonus };
   }
 
-  // Timeout or failed negotiation
-  const penalty = cr.type === 'vip_deal' ? 0 : Math.round(6500 * (1 - tb.crisisShield));
+  // Timeout or failed negotiation (fairly capped at 12% cash so early startups are never wiped!)
+  const rawPen = Math.min(6500, Math.max(800, Math.round((state.money || 0) * 0.12)));
+  const penalty = cr.type === 'vip_deal' ? 0 : Math.round(rawPen * (1 - tb.crisisShield));
   if (penalty > 0 && !state.admin) state.money = Math.max(0, state.money - penalty);
   if (pushToast) {
     pushToast(
       state,
       cr.type === 'vip_deal'
         ? '😬 Khách VIP hết kiên nhẫn và đã rời đi — lần sau hãy chốt sớm hơn!'
-        : `⚠️ Sự cố gây gián đoạn hệ thống (-$${penalty.toLocaleString()}).`,
+        : `⚠️ Sự cố gây gián đoạn hệ thống (-$${penalty.toLocaleString('en-US')}).`,
       'warn',
     );
   }

@@ -1,5 +1,7 @@
 // Third's Office — Playable CEO Free-Roam, Supercar Driving, Helicopter Flight & 3D World Pickups!
+// Features smooth AABB sliding collisions, orthographic ground-projection shadows & Helipad landing!
 import * as THREE from '../vendor/three.module.min.js';
+import { GRID, LAND_PLOTS, LAND_PLOT_ORDER } from './data.js';
 import { createChibiCharacter } from './chibi.js';
 import { computeTechBonuses } from './tycoon_systems.js';
 
@@ -94,20 +96,32 @@ function createCeoHelicopterMesh() {
   return g;
 }
 
+// Clear sidewalk, beachfront plaza & open coastal sky spots (never inside road traffic lanes or behind walls!)
 const PICKUP_ZONES = [
-  // Thuy Van beachfront & Bai Sau boulevard
-  { x: -38, z: 32, kind: 'cash', label: 'Vali Tiền Bãi Sau', money: 14000, rep: 12, rp: 5, color: '#facc15' },
-  { x: 18, z: 36, kind: 'vip', label: 'Khách VIP Du Lịch', money: 16500, rep: 32, rp: 8, color: '#ec4899' },
-  { x: 56, z: 34, kind: 'rp', label: 'Ổ Cứng Thuật Toán AI', money: 8500, rep: 15, rp: 28, color: '#38bdf8' },
-  // East / North / West boulevards & Mega Land Plot approaches
-  { x: 32, z: -18, kind: 'cash', label: 'Hợp Đồng Nóng Hoàng Hoa Thám', money: 18000, rep: 18, rp: 6, color: '#facc15' },
-  { x: -16, z: -32, kind: 'rp', label: 'Chip Mẫu R&D Lê Hồng Phong', money: 9500, rep: 14, rp: 32, color: '#38bdf8' },
-  { x: -32, z: 14, kind: 'vip', label: 'Nhà Đầu Tư Đường Hạ Long', money: 21000, rep: 38, rp: 10, color: '#ec4899' },
-  { x: 64, z: -12, kind: 'cash', label: 'Quỹ Phát Triển Đại Lộ Đông', money: 22500, rep: 22, rp: 12, color: '#facc15' },
-  { x: -64, z: -24, kind: 'rp', label: 'Dữ Liệu Khu Công Nghệ Tây Bắc', money: 12000, rep: 20, rp: 36, color: '#38bdf8' },
-  // Sky rings (higher altitude bonus when flying Helicopter!)
-  { x: 0, z: 48, y: 14.5, sky: true, kind: 'sky', label: 'Vòng Vàng Trên Biển Bãi Sau', money: 26000, rep: 42, rp: 24, color: '#f59e0b' },
-  { x: -46, z: 36, y: 14.5, sky: true, kind: 'sky', label: 'Vòng Vàng Hải Đăng Núi Nhỏ', money: 28000, rep: 48, rp: 28, color: '#f59e0b' },
+  { x: -34, z: 36.5, kind: 'cash', label: 'Vali Tiền Công Viên Bãi Sau', money: 14000, rep: 12, rp: 5, color: '#facc15' },
+  { x: 16, z: 36.8, kind: 'vip', label: 'Khách VIP Bờ Biển', money: 16500, rep: 32, rp: 8, color: '#ec4899' },
+  { x: 46, z: 36.5, kind: 'rp', label: 'Ổ Cứng Thuật Toán AI', money: 8500, rep: 15, rp: 28, color: '#38bdf8' },
+  { x: 25.5, z: 18, kind: 'cash', label: 'Hợp Đồng Nóng Hoàng Hoa Thám', money: 17500, rep: 18, rp: 6, color: '#facc15' },
+  { x: -25.5, z: -20, kind: 'rp', label: 'Chip Mẫu R&D Hạ Long', money: 9500, rep: 14, rp: 32, color: '#38bdf8' },
+  { x: -24, z: 24, kind: 'vip', label: 'Nhà Đầu Tư Đường Thùy Vân', money: 20500, rep: 38, rp: 10, color: '#ec4899' },
+  { x: 56, z: 16, kind: 'cash', label: 'Quỹ Phát Triển Đại Lộ Đông', money: 22000, rep: 22, rp: 12, color: '#facc15' },
+  { x: -56, z: -24, kind: 'rp', label: 'Dữ Liệu Khu Công Nghệ Tây Bắc', money: 12000, rep: 20, rp: 36, color: '#38bdf8' },
+  // Open ocean sky rings (high over water at z = 62..68, clearly separate from ground trees!)
+  { x: 8, z: 64, y: 14.5, sky: true, kind: 'sky', label: 'Vòng Vàng Trên Biển Bãi Sau', money: 26000, rep: 42, rp: 24, color: '#f59e0b' },
+  { x: -42, z: 66, y: 14.5, sky: true, kind: 'sky', label: 'Vòng Vàng Mũi Hải Đăng', money: 28000, rep: 48, rp: 28, color: '#f59e0b' },
+];
+
+// Static solid AABB footprints for major Vung Tau landmarks & city blocks (minX, maxX, minZ, maxZ)
+const STATIC_OBSTACLES = [
+  { minX: 37.8, maxX: 47.0, minZ: -15.6, maxZ: -4.8 },  // Cafe Hoang Hoa Tham
+  { minX: -46.2, maxX: -37.8, minZ: 6.6, maxZ: 15.4 },  // Villa Ha Long
+  { minX: -46.2, maxX: -37.8, minZ: -14.6, maxZ: -6.2 }, // Tech Lab Ha Long
+  { minX: -4.5, maxX: 4.5, minZ: -46.0, maxZ: -37.5 },   // Hotel Le Hong Phong
+  { minX: 6.5, maxX: 15.5, minZ: -47.2, maxZ: -38.2 },   // Tower Le Hong Phong
+  { minX: -62.5, maxX: -45.5, minZ: 39.0, maxZ: 55.5 },  // Nui Nho Lighthouse Cliff
+  { minX: 27.6, maxX: 33.4, minZ: 35.0, maxZ: 39.2 },    // Beach Bar Kiosk
+  { minX: -24, maxX: -12, minZ: -48, maxZ: -36 },        // North commercial block W
+  { minX: 19, maxX: 28, minZ: -48, maxZ: -36 },          // North commercial block E
 ];
 
 export class CeoRoamController {
@@ -118,9 +132,9 @@ export class CeoRoamController {
 
     this.active = false;
     this.vehicle = 'walk'; // 'walk' | 'car' | 'heli'
-    this.pos = new THREE.Vector3(0, 0.04, 24);
+    this.pos = new THREE.Vector3(0, 0.04, 24.5);
     this.facing = 0;
-    this.speed = 0;
+    this.helipadBonusCd = 0;
 
     this.root = new THREE.Group();
     this.root.visible = false;
@@ -141,7 +155,7 @@ export class CeoRoamController {
     this.ceoChibi.group.add(aura);
     this.root.add(this.ceoChibi.group);
 
-    // 2. CEO Supercar & Helicopter
+    // 2. CEO Supercar & Helicopter + Ground Projection Shadow/Reticle for Ortho Depth Readability!
     this.carMesh = createCeoSupercarMesh();
     this.carMesh.visible = false;
     this.root.add(this.carMesh);
@@ -150,14 +164,34 @@ export class CeoRoamController {
     this.heliMesh.visible = false;
     this.root.add(this.heliMesh);
 
-    // 3. Interactive 3D World Pickups Group (always visible when roaming, or subtly visible in city view!)
+    this.heliGroundReticle = new THREE.Group();
+    const hShadow = new THREE.Mesh(
+      new THREE.CircleGeometry(2.5, 24),
+      new THREE.MeshBasicMaterial({ color: '#0f172a', transparent: true, opacity: 0.34, depthWrite: false }),
+    );
+    hShadow.rotation.x = -Math.PI / 2;
+    const hRing = new THREE.Mesh(
+      new THREE.RingGeometry(2.4, 2.85, 28),
+      new THREE.MeshBasicMaterial({ color: '#facc15', side: THREE.DoubleSide, transparent: true, opacity: 0.78, depthWrite: false }),
+    );
+    hRing.rotation.x = -Math.PI / 2;
+    hRing.position.y = 0.03;
+    const hDropLine = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.06, 0.06, 14.2, 6),
+      new THREE.MeshBasicMaterial({ color: '#fde047', transparent: true, opacity: 0.25, depthWrite: false }),
+    );
+    hDropLine.position.y = 7.1;
+    this.heliGroundReticle.add(hShadow, hRing, hDropLine);
+    this.heliGroundReticle.visible = false;
+    this.root.add(this.heliGroundReticle);
+
+    // 3. Interactive 3D World Pickups Group
     this.pickupGroup = new THREE.Group();
     scene.add(this.pickupGroup);
     this.pickups = [];
     this._spawnCooldown = 0;
     this._fwd = new THREE.Vector3();
     this._right = new THREE.Vector3();
-    this.nearPickup = null;
 
     // 4. Crisis 3D Visual Beacon (flashing red hazard cylinder over overheating server)
     this.crisisBeacon = new THREE.Group();
@@ -178,6 +212,58 @@ export class CeoRoamController {
     this.ensurePickups(5);
   }
 
+  getDynamicObstacles(state) {
+    const boxes = [...STATIC_OBSTACLES];
+    // Add HQ Floor 1 building footprint so CEO/Supercar cannot ghost straight through office walls!
+    const f1 = state?.grids?.[1] || state?.grid;
+    if (f1) {
+      let minGx = 99; let maxGx = -1; let minGz = 99; let maxGz = -1;
+      for (let z = 0; z < GRID.SIZE; z++) {
+        for (let x = 0; x < GRID.SIZE; x++) {
+          if (f1[z * GRID.SIZE + x]) {
+            if (x < minGx) minGx = x;
+            if (x > maxGx) maxGx = x;
+            if (z < minGz) minGz = z;
+            if (z > maxGz) maxGz = z;
+          }
+        }
+      }
+      if (maxGx >= minGx) {
+        const T = GRID.TILE;
+        const HALF = (GRID.SIZE * T) / 2;
+        boxes.push({
+          minX: minGx * T - HALF - 0.4,
+          maxX: (maxGx + 1) * T - HALF + 0.4,
+          minZ: minGz * T - HALF - 0.4,
+          maxZ: (maxGz + 1) * T - HALF + 0.4,
+        });
+      }
+    }
+    // Add solid footprints for any developed Mega Land Plots
+    for (const pid of LAND_PLOT_ORDER) {
+      const pl = state?.landPlots?.[pid];
+      if (!pl?.blueprint || (pl.level || 0) <= 0) continue;
+      const lp = LAND_PLOTS[pid];
+      if (!lp) continue;
+      boxes.push({
+        minX: lp.x - lp.w * 0.46,
+        maxX: lp.x + lp.w * 0.46,
+        minZ: lp.z - lp.d * 0.46,
+        maxZ: lp.z + lp.d * 0.46,
+      });
+    }
+    return boxes;
+  }
+
+  collidesAt(x, z, radius, boxes) {
+    for (const b of boxes) {
+      if (x + radius > b.minX && x - radius < b.maxX && z + radius > b.minZ && z - radius < b.maxZ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   ensurePickups(targetCount = 5) {
     while (this.pickups.length < targetCount) {
       const usedIdx = new Set(this.pickups.map((p) => p.zoneIdx));
@@ -194,7 +280,20 @@ export class CeoRoamController {
       });
       let iconMesh;
       if (z.sky) {
-        iconMesh = new THREE.Mesh(new THREE.TorusGeometry(2.4, 0.28, 10, 24), glowMat);
+        iconMesh = new THREE.Mesh(new THREE.TorusGeometry(2.5, 0.3, 10, 24), glowMat);
+        // Sea-level target shadow ring directly underneath Sky Ring so altitude is unmistakable in ortho view!
+        const seaRing = new THREE.Mesh(
+          new THREE.RingGeometry(2.1, 2.7, 24),
+          new THREE.MeshBasicMaterial({ color: z.color, side: THREE.DoubleSide, transparent: true, opacity: 0.55, depthWrite: false }),
+        );
+        seaRing.rotation.x = -Math.PI / 2;
+        seaRing.position.y = -baseY - 0.72;
+        const dropBeam = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.1, 0.35, baseY + 0.7, 8, 1, true),
+          new THREE.MeshBasicMaterial({ color: z.color, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false }),
+        );
+        dropBeam.position.y = -(baseY + 0.7) / 2;
+        g.add(seaRing, dropBeam);
       } else if (z.kind === 'cash') {
         iconMesh = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.82, 0.52), glowMat);
         iconMesh.position.y = 1.25;
@@ -220,18 +319,21 @@ export class CeoRoamController {
   setActive(on, state, world) {
     this.active = !!on;
     this.root.visible = this.active;
+    document.body.classList.toggle('ceo-roam-active', this.active);
     if (this.active) {
-      // Spawn right outside HQ South front door on Thuy Van promenade!
+      // Spawn cleanly on the wide Thuy Van beachfront promenade right south of HQ!
       this.vehicle = 'walk';
-      this.pos.set(0, 0.04, 24.5);
+      this.pos.set(0, 0.04, 28.0);
       this.facing = 0;
       this.syncVehicleVis();
       if (world) {
         world.cutawayMode = false;
+        world.isCityOverview = false;
+        world.lastZoomZone = 'far';
         world.syncCutawayButton?.();
         if (world.lastState) world.rebuildFloorsAndWalls(world.lastState);
         world.controls.target.set(this.pos.x, this.pos.y + 1.0, this.pos.z);
-        world.applyIsoAngle(0, 0.62);
+        world.applyIsoAngle(0, 0.54);
       }
     }
     return this.active;
@@ -246,8 +348,20 @@ export class CeoRoamController {
         return { ok: false, reason: 'Cần Trụ sở 5 Tầng (có Helipad) hoặc mở công nghệ Trực Thăng CEO trong Cây R&D!' };
       }
     }
+    const prev = this.vehicle;
     this.vehicle = mode;
-    this.pos.y = mode === 'heli' ? 14.5 : 0.04;
+    if (mode === 'heli') {
+      this.pos.y = 14.5;
+    } else {
+      // If exiting Helicopter over a building or ocean, safely drop onto Thuy Van avenue!
+      if (prev === 'heli') {
+        const boxes = this.getDynamicObstacles(state);
+        if (this.pos.z > 48 || this.collidesAt(this.pos.x, this.pos.z, 1.8, boxes)) {
+          this.pos.set(0, 0.04, 28.5);
+        }
+      }
+      this.pos.y = 0.04;
+    }
     this.syncVehicleVis();
     return { ok: true, vehicle: mode };
   }
@@ -256,6 +370,7 @@ export class CeoRoamController {
     this.ceoChibi.group.visible = this.vehicle === 'walk';
     this.carMesh.visible = this.vehicle === 'car';
     this.heliMesh.visible = this.vehicle === 'heli';
+    this.heliGroundReticle.visible = this.vehicle === 'heli';
   }
 
   update(state, world, dt, timeSec) {
@@ -269,8 +384,8 @@ export class CeoRoamController {
 
     const cr = state?.tycoon?.activeCrisis;
     if (cr && cr.type === 'server_fire' && Number.isFinite(cr.x) && Number.isFinite(cr.z)) {
-      const T = 2.0;
-      const HALF = 32;
+      const T = GRID.TILE;
+      const HALF = (GRID.SIZE * T) / 2;
       const wx = (cr.x + 0.5) * T - HALF;
       const wz = (cr.z + 0.5) * T - HALF;
       const wy = ((cr.floor || 1) - 1) * 2.55 + 0.2;
@@ -286,10 +401,12 @@ export class CeoRoamController {
       this.ensurePickups(5);
       this._spawnCooldown = 6;
     }
+    if (this.helipadBonusCd > 0) this.helipadBonusCd -= dt;
 
     if (!this.active || !world) return;
+    // Freeze movement while any modal (Dilemma / Review / Minigame) is open!
+    if (world.isModalOpen?.()) return;
 
-    // Camera-relative WASD / Arrow steering
     const keys = world._keysDown;
     let mx = 0; let mz = 0;
     if (keys.has('w') || keys.has('arrowup')) mz += 1;
@@ -319,8 +436,23 @@ export class CeoRoamController {
       const dx = (vx / len) * maxSpd * dt;
       const dz = (vz / len) * maxSpd * dt;
 
-      this.pos.x = Math.max(-108, Math.min(108, this.pos.x + dx));
-      this.pos.z = Math.max(-92, Math.min(this.vehicle === 'heli' ? 86 : 49, this.pos.z + dz));
+      const boundX = 104;
+      const boundZMax = this.vehicle === 'heli' ? 84 : 49;
+      const boundZMin = -86;
+      const candX = Math.max(-boundX, Math.min(boundX, this.pos.x + dx));
+      const candZ = Math.max(boundZMin, Math.min(boundZMax, this.pos.z + dz));
+
+      if (this.vehicle === 'heli') {
+        this.pos.x = candX;
+        this.pos.z = candZ;
+      } else {
+        // Axis-separated smooth sliding AABB collision against HQ, city blocks, hills & landmarks!
+        const boxes = this.getDynamicObstacles(state);
+        const rad = this.vehicle === 'car' ? 1.65 : 0.75;
+        if (!this.collidesAt(candX, this.pos.z, rad, boxes)) this.pos.x = candX;
+        if (!this.collidesAt(this.pos.x, candZ, rad, boxes)) this.pos.z = candZ;
+      }
+
       const targetAngle = Math.atan2(dx, dz);
       let diff = targetAngle - this.facing;
       while (diff > Math.PI) diff -= Math.PI * 2;
@@ -328,9 +460,8 @@ export class CeoRoamController {
       this.facing += diff * Math.min(1, dt * 12);
     }
 
-    // Smooth elevation & visual sync
     const targetY = this.vehicle === 'heli'
-      ? 14.5 + Math.sin(timeSec * 2.5) * 0.35
+      ? 14.8 + Math.sin(timeSec * 2.5) * 0.35
       : (this.pos.z > 42 ? -0.58 : 0.04);
     this.pos.y += (targetY - this.pos.y) * Math.min(1, dt * 8);
 
@@ -351,10 +482,21 @@ export class CeoRoamController {
       this.heliMesh.rotation.x = moving ? 0.14 : 0;
       if (this.heliMesh.userData.mainRotor) this.heliMesh.userData.mainRotor.rotation.y += dt * 22;
       if (this.heliMesh.userData.tailRotor) this.heliMesh.userData.tailRotor.rotation.x += dt * 26;
+      const gY = this.pos.z > 54 ? -0.78 : (this.pos.z > 42 ? -0.58 : 0.06);
+      this.heliGroundReticle.position.set(this.pos.x, gY, this.pos.z);
+
+      // Helipad fly-over bonus on 5-Floor HQ!
+      if ((state.hqFloors || 1) >= 5 && this.helipadBonusCd <= 0 && Math.hypot(this.pos.x, this.pos.z) < 5.5) {
+        this.helipadBonusCd = 35;
+        if (this.vfx) this.vfx.burstConfetti(0, 14.5, 0, 28);
+        if (this.onCollect) {
+          this.onCollect({ kind: 'helipad', label: 'Đáp Helipad Tầng 5', money: 6500, rep: 18, rp: 10 });
+        }
+      }
     }
 
     // Smooth camera follow (keeping user's current orbit offset!)
-    const followY = this.vehicle === 'heli' ? this.pos.y - 1.5 : this.pos.y + 1.0;
+    const followY = this.vehicle === 'heli' ? this.pos.y - 3.0 : this.pos.y + 1.0;
     const ox = this.pos.x - world.controls.target.x;
     const oy = followY - world.controls.target.y;
     const oz = this.pos.z - world.controls.target.z;
@@ -367,7 +509,7 @@ export class CeoRoamController {
     world.camera.position.z += oz * lerp;
 
     // Auto-collect glowing pickups on touch!
-    const collectRad = this.vehicle === 'heli' ? 5.2 : this.vehicle === 'car' ? 4.0 : 2.8;
+    const collectRad = this.vehicle === 'heli' ? 5.6 : this.vehicle === 'car' ? 4.2 : 2.9;
     for (let i = this.pickups.length - 1; i >= 0; i--) {
       const p = this.pickups[i];
       if (p.spec.sky && this.vehicle !== 'heli') continue;

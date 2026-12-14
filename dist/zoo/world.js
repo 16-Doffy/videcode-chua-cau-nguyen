@@ -6,8 +6,8 @@ import { MAP, ENTRANCE, PATH_WIDTH, TERRAIN, SPECIES_BY_ID, ITEMS, BARRIERS, FAC
 import { makeAnimal, acacia, pine, person, itemModel, facilityModel, boardModel, mat, waterMaterials } from './models3d.js';
 import { randomInPoly, edges, nearestOnSegment, pointInPoly } from './geom.js';
 import {
-  applySkyIBL, getPbrTexture, createGlowHalo, createAnimatedWaterMaterial,
-  animateWaterMaterial, animatePersonWalk, getSharedMats,
+  applySkyIBL, applyPhotoPbrMaterial, loadPhotoPbrImage, getPbrTexture, createGlowHalo,
+  createAnimatedWaterMaterial, animateWaterMaterial, animatePersonWalk, getSharedMats,
 } from '../shared/realism.js';
 import { VfxManager, WeatherSystem } from '../shared/vfx.js';
 
@@ -63,7 +63,18 @@ export function createWorld(host, sim) {
   const grassBump = getPbrTexture('grassBump').clone();
   grassBump.needsUpdate = true;
   grassBump.repeat.set(36, 36);
-  const groundMat = new THREE.MeshStandardMaterial({ map: tex, bumpMap: grassBump, bumpScale: 0.04, roughness: 0.94 });
+  const groundMat = new THREE.MeshStandardMaterial({ map: tex, bumpMap: grassBump, bumpScale: 0.045, roughness: 0.92 });
+  loadPhotoPbrImage('grass').then((img) => {
+    if (!img) return;
+    const t = new THREE.Texture(img);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(28, 28);
+    t.anisotropy = 8;
+    t.needsUpdate = true;
+    groundMat.bumpMap = t;
+    groundMat.bumpScale = 0.06;
+    groundMat.needsUpdate = true;
+  });
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(MAP.half * 2, MAP.half * 2), groundMat);
   ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
 
@@ -71,7 +82,9 @@ export function createWorld(host, sim) {
   waterMaterials.push(seaMat);
   const sea = new THREE.Mesh(new THREE.CircleGeometry(500, 64), seaMat);
   sea.rotation.x = -Math.PI / 2; sea.position.y = -0.78; sea.receiveShadow = true; scene.add(sea);
-  const beach = new THREE.Mesh(new THREE.BoxGeometry(MAP.half * 2 + 12, 1, MAP.half * 2 + 12), mat(0xeed7a1, { rough: 0.92 })); beach.position.y = -0.52; beach.receiveShadow = true; scene.add(beach);
+  const beachMat = new THREE.MeshStandardMaterial({ color: '#fff2d2', roughness: 0.9 });
+  applyPhotoPbrMaterial(beachMat, 'sand', { repeatX: 22, repeatY: 22, bumpScale: 0.05 });
+  const beach = new THREE.Mesh(new THREE.BoxGeometry(MAP.half * 2 + 12, 1, MAP.half * 2 + 12), beachMat); beach.position.y = -0.52; beach.receiveShadow = true; scene.add(beach);
   const cliff = new THREE.Mesh(new THREE.BoxGeometry(MAP.half * 2, 0.6, MAP.half * 2), getSharedMats().stone); cliff.position.y = -0.31; scene.add(cliff);
 
   // Realistic multi-branch trees round the island edge, outside the buildable park.
@@ -120,7 +133,8 @@ export function createWorld(host, sim) {
   const paverTex = getPbrTexture('paver').clone();
   paverTex.needsUpdate = true;
   paverTex.repeat.set(1, 3);
-  const pathMat = new THREE.MeshStandardMaterial({ map: paverTex, bumpMap: paverTex, bumpScale: 0.025, roughness: 0.84 });
+  const pathMat = new THREE.MeshStandardMaterial({ map: paverTex, bumpMap: paverTex, bumpScale: 0.03, roughness: 0.82 });
+  applyPhotoPbrMaterial(pathMat, 'paver', { repeatX: 1, repeatY: 3, bumpScale: 0.042 });
   const kerbMat = M.stone;
   function rebuildPaths() {
     pathGroup.clear();
@@ -147,7 +161,7 @@ export function createWorld(host, sim) {
       for (let k = 0; k <= steps; k++) { const p = A.clone().lerp(B, k / steps); const post = new THREE.Mesh(new THREE.BoxGeometry(0.18, bar.height, 0.18), postMat); post.position.set(p.x, bar.height / 2, p.z); post.castShadow = true; root.add(post); }
       for (const y of rails) { const r = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, len), railMat); r.position.set((A.x + B.x) / 2, y, (A.z + B.z) / 2); r.rotation.y = ang; root.add(r); }
       if (bar.glass) {
-        const glassMat = new THREE.MeshStandardMaterial({ color: 0x8ecae6, roughness: 0.05, metalness: 0.15, transparent: true, opacity: 0.45, depthWrite: false });
+        const glassMat = new THREE.MeshPhysicalMaterial({ color: 0x8ecae6, roughness: 0.05, metalness: 0.12, clearcoat: 1.0, reflectivity: 1.0, envMapIntensity: 1.45, transparent: true, opacity: 0.42, depthWrite: false });
         const glass = new THREE.Mesh(new THREE.BoxGeometry(0.06, bar.height - 0.2, len), glassMat);
         glass.position.set((A.x + B.x) / 2, bar.height / 2, (A.z + B.z) / 2);
         glass.rotation.y = ang;

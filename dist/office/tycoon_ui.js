@@ -54,7 +54,8 @@ export function renderMarketDrawerHtml(s, m, activeTab, closeSvg) {
       ? `<span class="chip good">🔔 Đã niêm yết [THIRD] · Định giá ${moneyFmt(ty.ipoValuation)}</span>`
       : `<button type="button" class="btn-primary" data-launch-ipo="1" ${canIpo ? '' : 'disabled'} title="Cần 350 Uy tín để lên sàn gọi vốn lớn">🔔 Lên Sàn IPO [THIRD]${s.reputation < 350 && !s.admin ? ` (${Math.round(s.reputation)}/350 Uy tín)` : ''}</button>`;
 
-    const stockCards = STOCK_ORDER.map((sym) => {
+    const visibleStocks = STOCK_ORDER.filter((sym) => !STOCK_TICKERS[sym].isPlayerStock || ty.ipoDone);
+    const stockCards = visibleStocks.map((sym) => {
       const def = STOCK_TICKERS[sym];
       const st = ty.stocks[sym];
       const delta = st.price - (st.prevPrice || st.price);
@@ -64,9 +65,11 @@ export function renderMarketDrawerHtml(s, m, activeTab, closeSvg) {
       const rival = def.rivalId ? AI_RIVALS[def.rivalId] : null;
       const rivalSt = def.rivalId ? ty.rivals[def.rivalId] : null;
       const ownPct = rival ? Math.min(100, Math.round((st.owned / rival.totalShares) * 100)) : 0;
+      const minHold = (rival && rivalSt?.annexed) ? Math.ceil(rival.totalShares * 0.51) : 0;
+      const sellable = Math.max(0, st.owned - minHold);
 
       return `
-        <div class="stock-card ${rivalSt?.annexed ? 'annexed' : ''}">
+        <div class="stock-card ${rivalSt?.annexed || def.isPlayerStock ? 'annexed' : ''}">
           <span class="prop-accent" style="background:${def.color}"></span>
           <div class="stock-top">
             <div>
@@ -81,24 +84,25 @@ export function renderMarketDrawerHtml(s, m, activeTab, closeSvg) {
           <div class="stock-chart-row">
             ${buildSparklineSvg(st.history, def.color)}
             <div class="stock-pos">
-              <div>Đang giữ: <b>${st.owned} CP</b></div>
+              <div>Đang giữ: <b>${st.owned.toLocaleString('en-US')} CP</b></div>
               ${st.owned > 0 ? `<div style="color:${pnl >= 0 ? '#15803d' : '#dc2626'};font-weight:700">${pnl >= 0 ? '+' : ''}${moneyFmt(pnl)}</div>` : '<div style="color:#64748b">Chưa đầu tư</div>'}
-              ${rival ? `<div class="chip ${rivalSt?.annexed ? 'good' : 'blue'}" style="margin-top:3px;font-size:10px">${rivalSt?.annexed ? '🏆 Đã thâu tóm!' : `Nắm ${ownPct}% / 51%`}</div>` : ''}
+              ${rival ? `<div class="chip ${rivalSt?.annexed ? 'good' : 'blue'}" style="margin-top:3px;font-size:10px">${rivalSt?.annexed ? '🏆 Khóa 510 CP (Cty con)' : `Nắm ${ownPct}% / 51%`}</div>` : ''}
             </div>
           </div>
           <p class="item-desc" style="font-size:11px">${esc(def.desc)}</p>
           <div class="stock-actions">
             <button type="button" class="btn-primary" data-buy-stock="${sym}|10" ${!s.admin && s.money < st.price * 10 ? 'disabled' : ''}>Mua 10</button>
             <button type="button" class="btn-primary" data-buy-stock="${sym}|50" ${!s.admin && s.money < st.price * 50 ? 'disabled' : ''}>Mua 50</button>
-            <button type="button" class="btn-secondary" data-sell-stock="${sym}|10" ${st.owned < 10 ? 'disabled' : ''}>Bán 10</button>
-            <button type="button" class="btn-danger" data-sell-stock="${sym}|${st.owned}" ${st.owned <= 0 ? 'disabled' : ''}>Bán hết</button>
+            <button type="button" class="btn-secondary" data-sell-stock="${sym}|10" ${sellable < 10 ? 'disabled' : ''}>Bán 10</button>
+            <button type="button" class="btn-danger" data-sell-stock="${sym}|${sellable}" ${sellable <= 0 ? 'disabled' : ''} title="${minHold > 0 ? 'Chỉ bán được phần CP dư trên mức kiểm soát 510 CP (51%)' : 'Bán toàn bộ cổ phiếu đang giữ'}">${minHold > 0 ? 'Bán dư' : 'Bán hết'}</button>
           </div>
         </div>`;
     }).join('');
 
+    const showTrendInline = ty.marketNews !== trend.label;
     bodyHtml = `
       <div class="market-banner">
-        <div class="market-news">📰 <b>Tin Sàn:</b> ${esc(ty.marketNews)} · <span>${esc(trend.label)}</span></div>
+        <div class="market-news">📰 <b>Tin Sàn:</b> ${esc(ty.marketNews)}${showTrendInline ? ` · <span>${esc(trend.label)}</span>` : ''}</div>
         <div class="market-banner-right">
           <span class="chip blue">Danh mục: ${moneyFmt(m.portfolioValue)}</span>
           <span class="chip good">Cổ tức: +${moneyFmt(m.stockDividends)}/ngày</span>
@@ -202,7 +206,7 @@ export function renderMarketDrawerHtml(s, m, activeTab, closeSvg) {
       <button type="button" class="drawer-close" aria-label="Đóng">${closeSvg}</button>
     </div>
     <div class="drawer-tabs">
-      <button type="button" class="tab-btn ${tab === 'stocks' ? 'active' : ''}" data-mtab="stocks">📈 Sàn Cổ Phiếu (6 mã)</button>
+      <button type="button" class="tab-btn ${tab === 'stocks' ? 'active' : ''}" data-mtab="stocks">📈 Sàn Cổ Phiếu (${ty.ipoDone ? 7 : 6} mã)</button>
       <button type="button" class="tab-btn ${tab === 'rivals' ? 'active' : ''}" data-mtab="rivals">⚔️ 3 Đối Thủ AI (${m.annexedCount}/3)</button>
       <button type="button" class="tab-btn ${tab === 'tech' ? 'active' : ''}" data-mtab="tech">🧬 Cây Công Nghệ (${m.rp} RP)</button>
     </div>
@@ -216,6 +220,7 @@ export function renderSsrHeadhunterHtml(s, m) {
     const r = ROLES[c.role];
     const tr = STAFF_TRAITS[c.trait];
     const rawCost = Math.round(c.cost * (1 - disc));
+    const estSalary = Math.round(r.salary * (1 + (c.level - 1) * 0.25));
     const canBuy = !hired && (s.admin || s.money >= rawCost);
     return `
       <div class="item-card ssr-card ${hired ? 'owned' : ''}">
@@ -230,6 +235,7 @@ export function renderSsrHeadhunterHtml(s, m) {
         </div>
         <div class="item-meta">
           <span class="chip blue">${esc(r.name)} · Lv.${c.level}</span>
+          <span class="chip">Lương $${estSalary}/ngày</span>
           ${tr ? `<span class="chip warn">${esc(tr.badge)}</span>` : ''}
         </div>
         <button type="button" class="btn-primary" data-hire-ssr="${c.id}" ${canBuy ? '' : 'disabled'}>${hired ? '✓ Đang làm tại Studio' : 'Chiêu mộ Huyền thoại SSR'}</button>
@@ -250,10 +256,17 @@ export class TycoonOverlayUI {
     this.ddosHits = 0;
     this.ddosTimer = 0;
     this.ddosInterval = null;
-    this._crisisKey = null;
+    this._crisisId = null;
     this._reviewKey = null;
+    this._pausedModal = false;
 
     this.bindEvents();
+  }
+
+  _setPaused(on) {
+    if (this._pausedModal === !!on) return;
+    this._pausedModal = !!on;
+    if (this.h.onModalPause) this.h.onModalPause(this._pausedModal);
   }
 
   bindEvents() {
@@ -319,13 +332,19 @@ export class TycoonOverlayUI {
       const sl = e.target.closest('[data-prod-slider]');
       if (!sl) return;
       const key = sl.dataset.prodSlider;
-      const val = Math.max(10, Math.min(80, Number(sl.value)));
+      // Strict 100% invariant balancer: each slider in [10..80], tech + ux + viral === 100 ALWAYS!
+      const val = Math.max(10, Math.min(80, Math.round(Number(sl.value))));
       const others = ['tech', 'ux', 'viral'].filter((k) => k !== key);
       const rem = 100 - val;
       const sumOther = Math.max(1, this.sliders[others[0]] + this.sliders[others[1]]);
+      const minV0 = Math.max(10, rem - 80);
+      const maxV0 = Math.min(80, rem - 10);
+      const rawV0 = Math.round((this.sliders[others[0]] / sumOther) * rem);
+      const v0 = Math.max(minV0, Math.min(maxV0, rawV0));
+      const v1 = rem - v0;
       this.sliders[key] = val;
-      this.sliders[others[0]] = Math.max(10, Math.round((this.sliders[others[0]] / sumOther) * rem));
-      this.sliders[others[1]] = Math.max(10, 100 - this.sliders[key] - this.sliders[others[0]]);
+      this.sliders[others[0]] = v0;
+      this.sliders[others[1]] = v1;
       this.syncSliderReadouts();
     });
   }
@@ -335,6 +354,7 @@ export class TycoonOverlayUI {
     this.sliderProdId = productId;
     this.sliders = { tech: 40, ux: 35, viral: 25 };
     this.activeModal = 'slider_studio';
+    this._setPaused(true);
     const pdef = OWN_PRODUCTS[productId];
     const cur = (state.products || {})[productId] || { version: 0 };
     const nextVer = (cur.version || 0) + 1;
@@ -389,6 +409,7 @@ export class TycoonOverlayUI {
   openDdosMinigame() {
     this.stopDdosLoop();
     this.activeModal = 'ddos';
+    this._setPaused(true);
     this.ddosHits = 0;
     this.ddosTimer = 10;
     this.$modal.hidden = false;
@@ -440,6 +461,7 @@ export class TycoonOverlayUI {
 
   openVipNegotiation() {
     this.activeModal = 'vip_deal';
+    this._setPaused(true);
     this.renderVipModal();
   }
 
@@ -470,6 +492,7 @@ export class TycoonOverlayUI {
 
   renderReviewModal(rev) {
     this.activeModal = 'review';
+    this._setPaused(true);
     const cards = (rev.scores || []).map((sc) => `
       <div class="review-box ${sc.score >= 9 ? 'goty' : ''}">
         <div class="review-score">${sc.score.toFixed(1)}<span>/10</span></div>
@@ -489,7 +512,7 @@ export class TycoonOverlayUI {
         <h3>${esc(rev.productName)} v${rev.version}.0 chính thức ra mắt!</h3>
         <div class="review-grid">${cards}</div>
         <div class="item-meta" style="margin-top:4px">
-          <span class="chip blue">${rev.users.toLocaleString()} người dùng mới</span>
+          <span class="chip blue">${rev.users.toLocaleString('en-US')} người dùng mới</span>
           <span class="chip good">+${moneyFmt(rev.dailyEarn)}/ngày MRR</span>
           ${rev.trendHit ? '<span class="chip warn">🔥 Bắt trúng Hot Trend!</span>' : ''}
         </div>
@@ -500,7 +523,11 @@ export class TycoonOverlayUI {
   closeModal() {
     this.stopDdosLoop();
     this.activeModal = null;
-    if (this.$modal) this.$modal.hidden = true;
+    this._setPaused(false);
+    if (this.$modal) {
+      this.$modal.hidden = true;
+      this.$modal.innerHTML = '';
+    }
   }
 
   update(state, ceoRoam) {
@@ -518,20 +545,27 @@ export class TycoonOverlayUI {
       this._reviewKey = null;
     }
 
-    // 2. Live Crisis Banner
+    // 2. Live Crisis Banner (zero DOM churn on 1s ticks — only updates countdown span so clicks never drop!)
     if (this.$crisisBar) {
       const cr = ty.activeCrisis;
-      const cKey = cr ? `${cr.id}:${Math.ceil(cr.timer)}` : 'none';
-      if (cKey !== this._crisisKey) {
-        this._crisisKey = cKey;
-        if (!cr) {
+      if (!cr) {
+        if (this._crisisId !== null) {
+          this._crisisId = null;
           this.$crisisBar.hidden = true;
-        } else {
+          this.$crisisBar.innerHTML = '';
+        }
+      } else {
+        const secs = Math.max(1, Math.ceil(cr.timer));
+        if (cr.id !== this._crisisId) {
+          this._crisisId = cr.id;
           this.$crisisBar.hidden = false;
           const btnTxt = cr.type === 'server_fire' ? '🔧 Sửa Server Ngay' : cr.type === 'ddos' ? '🛡️ Bật Tường Lửa' : '🤝 Đàm Phán Ngay';
           this.$crisisBar.innerHTML = `
-            <span class="crisis-title">${esc(cr.title)} (${Math.max(1, Math.ceil(cr.timer))}s)</span>
+            <span class="crisis-title">${esc(cr.title)} (<span id="crisis-sec">${secs}</span>s)</span>
             <button type="button" class="crisis-btn" data-open-crisis="1">${btnTxt}</button>`;
+        } else {
+          const secEl = this.$crisisBar.querySelector('#crisis-sec');
+          if (secEl && secEl.textContent !== String(secs)) secEl.textContent = String(secs);
         }
       }
     }

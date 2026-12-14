@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://generativelanguage.googleapis.com blob: data:; media-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'none'; frame-src 'none'">
+<meta name="theme-color" content="#0b1020">
+<meta name="description" content="Third’s Banana Studio — Xưởng sáng tạo ảnh AI, đổi phong cách Inversion Grid, đóng khung Blindbox 3D, tạo ảnh động WebM và kết nối trực tiếp Nano Banana 3 (Gemini Image API).">
+<title>Third’s Banana Studio — AI Sáng Tạo Ảnh &amp; Motion</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="../fonts/fonts.css">
+<link rel="stylesheet" href="./studio.css?v=1">
+</head>
+<body>
+<!-- Ambient Twilight Aura Backdrop -->
+<div class="aura-bg" aria-hidden="true">
+  <span class="aura-orb orb-1"></span>
+  <span class="aura-orb orb-2"></span>
+  <span class="aura-orb orb-3"></span>
+</div>
+
+<!-- Top Floating Navigation Bar -->
+<header class="top-nav">
+  <div class="nav-left">
+    <a class="back-link" href="../" aria-label="Về thư viện Third's Hideaway">
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+      <span>Thư viện</span>
+    </a>
+    <div class="brand-wrap">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.6 5.4L20 11l-5.4 2.6L12 19l-2.6-5.4L4 11l5.4-2.6L12 3z"/></svg>
+      </span>
+      <span class="brand-title">Banana Studio</span>
+      <span class="model-chip" id="nav-model-chip">Instant Engine</span>
+    </div>
+  </div>
+
+  <nav class="cat-tabs" role="tablist" aria-label="Danh mục sáng tạo">
+    <button type="button" class="cat-tab active" role="tab" aria-selected="true" data-cat="featured">Nổi bật</button>
+    <button type="button" class="cat-tab" role="tab" aria-selected="false" data-cat="style">Đổi phong cách</button>
+    <button type="button" class="cat-tab" role="tab" aria-selected="false" data-cat="design">Thiết kế</button>
+    <button type="button" class="cat-tab" role="tab" aria-selected="false" data-cat="illustration">Minh họa</button>
+    <button type="button" class="cat-tab" role="tab" aria-selected="false" data-cat="creator">Người sáng tạo</button>
+    <button type="button" class="cat-tab" role="tab" aria-selected="false" data-cat="motion">Tạo ảnh động</button>
+  </nav>
+
+  <div class="nav-right">
+    <button type="button" class="btn-glass" id="btn-api-modal" aria-label="Cài đặt Gemini API Key cho Nano Banana 3">
+      <span class="status-dot" id="api-status-dot"></span>
+      <span>Nano Banana 3 API</span>
+    </button>
+    <button type="button" class="btn-primary-pill" id="btn-quick-export" hidden>
+      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+      <span>Tải xuống</span>
+    </button>
+  </div>
+</header>
+
+<!-- Main Workspace -->
+<main class="stage">
+  <!-- View 1: Explore & Start Carousel (Nano Banana Aesthetic) -->
+  <section id="explore-view" class="explore-view" aria-label="Khám phá phong cách và tải ảnh">
+    <div class="carousel-track" id="carousel-track">
+      <!-- Primary Frosted Dropzone Card -->
+      <div class="start-card" id="dropzone-card" role="button" tabindex="0" aria-label="Tải ảnh lên từ thiết bị hoặc kéo thả vào đây">
+        <div class="start-card-aura" aria-hidden="true"></div>
+        <div class="start-card-inner">
+          <div class="start-icon">
+            <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/><path d="M14 4h6m-3-3v6"/></svg>
+          </div>
+          <h1>Bắt đầu bằng một ý tưởng hoặc ảnh</h1>
+          <p>Mô tả hình ảnh bạn muốn tạo, tải ảnh của bạn lên, hoặc chọn một mẫu Hot Trend bên cạnh để chỉnh sửa ngay.</p>
+          <div class="start-actions">
+            <span class="upload-pill">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+              Tải ảnh từ máy
+            </span>
+            <button type="button" class="camera-pill" id="btn-sample-jump">Mở Xưởng ngay</button>
+          </div>
+        </div>
+        <input type="file" id="file-input" accept="image/*" hidden>
+      </div>
+
+      <!-- Dynamic Style Showcase Cards injected by studio.js -->
+      <div class="showcase-strip" id="showcase-strip"></div>
+    </div>
+  </section>
+
+  <!-- View 2: Live Interactive Studio Editor & Motion Canvas -->
+  <section id="editor-view" class="editor-view" hidden aria-label="Xưởng chỉnh sửa và tạo ảnh động">
+    <div class="canvas-pane">
+      <div class="canvas-toolbar">
+        <button type="button" class="tool-pill" id="btn-back-explore">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
+          <span>Thư viện mẫu</span>
+        </button>
+        <button type="button" class="tool-pill" id="btn-replace-img">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          <span>Đổi ảnh</span>
+        </button>
+        <button type="button" class="tool-pill" id="btn-toggle-split" aria-pressed="false">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="3" x2="12" y2="21"/><path d="M8 8l-4 4 4 4M16 8l4 4-4 4"/></svg>
+          <span>So sánh Trước / Sau</span>
+        </button>
+        <button type="button" class="tool-pill" id="btn-reset-params">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+          <span>Đặt lại</span>
+        </button>
+      </div>
+
+      <div class="canvas-frame" id="canvas-frame">
+        <canvas id="studio-canvas" width="900" height="1200" aria-label="Khung ảnh sáng tạo thời gian thực"></canvas>
+        <div class="split-divider" id="split-divider" hidden>
+          <span class="split-tag before">Ảnh gốc</span>
+          <span class="split-knob" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M9 18l-6-6 6-6M15 6l6 6-6 6"/></svg>
+          </span>
+          <span class="split-tag after">Đã xử lý</span>
+        </div>
+        <div class="ai-loading" id="ai-loading" hidden>
+          <div class="spinner"></div>
+          <strong id="ai-loading-title">Nano Banana 3 đang vẽ…</strong>
+          <span id="ai-loading-sub">Đang xử lý ảnh độ phân giải cao</span>
+        </div>
+      </div>
+
+      <!-- Session Creation History Strip -->
+      <div class="history-strip" id="history-strip" aria-label="Lịch sử phiên sáng tạo"></div>
+    </div>
+
+    <!-- Right Inspector Panel -->
+    <aside class="inspector-pane" aria-label="Bảng công cụ phong cách, khung và chuyển động">
+      <div class="insp-section">
+        <div class="insp-head">
+          <h2>Phong cách Hot Trend</h2>
+          <span class="insp-sub">Tức thì · 60fps</span>
+        </div>
+        <div class="preset-grid" id="style-grid"></div>
+      </div>
+
+      <div class="insp-section">
+        <div class="insp-head">
+          <h2>Khung Thiết Kế &amp; Blindbox</h2>
+          <span class="insp-sub">Chữ tùy biến</span>
+        </div>
+        <div class="frame-row" id="frame-grid"></div>
+        <div class="caption-inputs">
+          <label class="field-label" for="inp-headline">Tiêu đề trên ảnh</label>
+          <input type="text" id="inp-headline" class="glass-input" maxlength="28" value="THIRD’S EDITION" placeholder="VD: DUY COLLECTOR">
+          <label class="field-label" for="inp-subline">Phụ đề / Tag</label>
+          <input type="text" id="inp-subline" class="glass-input" maxlength="38" value="VŨNG TÀU · SERIES 2026" placeholder="VD: LIMITED BLINDBOX 01">
+        </div>
+      </div>
+
+      <div class="insp-section">
+        <div class="insp-head">
+          <h2>Tạo Ảnh Động (Motion)</h2>
+          <span class="insp-sub">Xuất video WebM</span>
+        </div>
+        <div class="frame-row" id="motion-grid"></div>
+      </div>
+
+      <div class="insp-section">
+        <div class="insp-head">
+          <h2>Tinh chỉnh Chi tiết</h2>
+        </div>
+        <div class="sliders-wrap">
+          <label class="range-row" for="sl-intensity">
+            <span>Cường độ Style</span>
+            <input type="range" id="sl-intensity" min="0" max="100" value="85">
+            <b id="val-intensity">85%</b>
+          </label>
+          <label class="range-row" for="sl-contrast">
+            <span>Tương phản</span>
+            <input type="range" id="sl-contrast" min="60" max="160" value="108">
+            <b id="val-contrast">108%</b>
+          </label>
+          <label class="range-row" for="sl-bright">
+            <span>Độ sáng</span>
+            <input type="range" id="sl-bright" min="70" max="135" value="100">
+            <b id="val-bright">100%</b>
+          </label>
+          <label class="range-row" for="sl-grain">
+            <span>Hạt Film Grain</span>
+            <input type="range" id="sl-grain" min="0" max="100" value="18">
+            <b id="val-grain">18%</b>
+          </label>
+        </div>
+      </div>
+
+      <div class="export-actions">
+        <button type="button" class="btn-export-png" id="btn-export-png">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span>Tải ảnh PNG sắc nét</span>
+        </button>
+        <button type="button" class="btn-export-video" id="btn-export-video">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+          <span id="lbl-export-video">Quay Video động 4s (.webm)</span>
+        </button>
+      </div>
+    </aside>
+  </section>
+</main>
+
+<!-- Bottom Floating Prompt Composer (Nano Banana Style) -->
+<footer class="prompt-dock" aria-label="Thanh nhập ý tưởng AI">
+  <div class="prompt-chips" id="prompt-chips"></div>
+  <form class="prompt-bar" id="prompt-form">
+    <button type="button" class="prompt-icon-btn" id="btn-prompt-upload" title="Đính kèm ảnh từ thiết bị" aria-label="Đính kèm ảnh">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7"/><line x1="16" y1="5" x2="22" y2="5"/><line x1="19" y1="2" x2="19" y2="8"/><circle cx="9" cy="9" r="2"/><path d="M21 15l-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
+    </button>
+    <input type="text" id="prompt-input" placeholder="Mô tả ý tưởng ảnh mới hoặc cách biến đổi ảnh hiện tại (VD: Biến ảnh thành hộp Blindbox 3D kiểu Cyberpunk)..." autocomplete="off">
+    <button type="submit" class="prompt-submit" id="btn-prompt-go">
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.6 5.4L20 11l-5.4 2.6L12 19l-2.6-5.4L4 11l5.4-2.6L12 3z"/></svg>
+      <span id="lbl-prompt-go">Biến hóa ngay</span>
+    </button>
+  </form>
+</footer>
+
+<!-- Gemini / Nano Banana 3 API Key Modal (BYOK — stored locally only) -->
+<div class="modal-backdrop" id="api-modal" hidden>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="api-modal-title">
+    <div class="modal-head">
+      <div>
+        <h2 id="api-modal-title">Kết nối Nano Banana 3 (Gemini Image API)</h2>
+        <p>Khóa API chỉ lưu trong trình duyệt của bạn (<code>localStorage</code>), gọi thẳng tới Google API — không qua máy chủ trung gian.</p>
+      </div>
+      <button type="button" class="icon-close" id="btn-close-api" aria-label="Đóng">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+
+    <div class="modal-body">
+      <label class="field-label" for="inp-api-key">Google AI Studio API Key</label>
+      <input type="password" id="inp-api-key" class="glass-input" placeholder="AIzaSy... (bỏ trống để dùng chế độ Instant Engine miễn phí)">
+
+      <label class="field-label" for="sel-api-model">Model tạo &amp; sửa ảnh (Gemini Interactions API)</label>
+      <select id="sel-api-model" class="glass-input">
+        <option value="gemini-nano-banana-2.1">Nano Banana 2.1 (gemini-nano-banana-2.1 — Khuyên dùng, vẽ chữ nét)</option>
+        <option value="gemini-3-pro-image">Nano Banana Pro (gemini-3-pro-image — Suy luận Thinking cao cấp)</option>
+        <option value="gemini-3.1-flash-lite-image">Nano Banana 2 Lite (gemini-3.1-flash-lite-image — Siêu nhanh &amp; rẻ)</option>
+      </select>
+
+      <div class="api-note">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+        <span>Chưa có API Key? Studio vẫn chạy <b>100% miễn phí ngoại tuyến</b> với 8 phong cách Hot Trend (Inversion Grid, Cyberpunk, Riso, Halftone...), Khung Blindbox 3D và Xuất Video động WebM!</span>
+      </div>
+    </div>
+
+    <div class="modal-foot">
+      <button type="button" class="btn-glass" id="btn-clear-api">Xóa khóa</button>
+      <button type="button" class="btn-primary-pill" id="btn-save-api">Lưu &amp; Kích hoạt</button>
+    </div>
+  </div>
+</div>
+
+<!-- Toast Notification Stack -->
+<div class="toast-stack" id="toast-stack" aria-live="polite"></div>
+
+<script type="module" src="./studio.js"></script>
+</body>
+</html>

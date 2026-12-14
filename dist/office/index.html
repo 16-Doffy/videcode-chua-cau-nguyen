@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'none'; frame-src 'none'; worker-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' blob: https://generativelanguage.googleapis.com; object-src 'none'; base-uri 'self'; form-action 'none'; frame-src 'none'; worker-src 'none'">
 <meta name="theme-color" content="#ebe4da">
 <meta name="description" content="Third’s Office — Game xây dựng và quản lý trụ sở văn phòng 3D Isometric: mở rộng phòng vách kính, đặt nội thất 3D, tuyển đội ngũ có animation, ký hợp đồng và vươn lên Kỳ Lân Công Nghệ.">
 <title>Third’s Office — Xây dựng &amp; Quản lý Văn phòng 3D</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="../fonts/fonts.css">
-<link rel="stylesheet" href="./office.css?v=6">
+<link rel="stylesheet" href="./office.css?v=8">
 </head>
 <body>
 <div id="world" aria-label="Mô hình văn phòng 3D isometric, kéo để xoay, cuộn để phóng to"></div>
@@ -27,8 +27,6 @@
       <span class="brand-name" id="company-name">Third’s Studio</span>
       <span class="loc-pill" title="Trụ sở đặt tại Đại lộ Thùy Vân, Bãi Sau, TP. Vũng Tàu">TP. Vũng Tàu</span>
       <span class="tier-pill" id="company-tier">Startup</span>
-      <button type="button" class="studio-up-btn" id="btn-studio-upgrade" title="Mở bảng Nâng cấp tầng Trụ sở Studio (tối đa 5 tầng + Helipad)">⬆ Nâng Studio · T1/5</button>
-      <button type="button" class="ceo-roam-btn" id="btn-ceo-roam" title="Nhập vai CEO đi bộ, lái Siêu xe (F) hoặc bay Trực thăng (T) dạo quanh Vũng Tàu (Phím V)">🏎️ Nhập vai CEO</button>
       <span class="admin-tag" id="admin-tag" title="Chế độ Sandbox · Xây và nâng cấp miễn phí" hidden>Sandbox</span>
     </div>
   </div>
@@ -69,6 +67,16 @@
     <button type="button" data-speed="4" aria-pressed="false" title="Tốc độ 4x">4×</button>
   </div>
 </header>
+
+<!-- Top-Left Quick Actions (zero collision with HUD stats at any resolution!) -->
+<div class="quick-actions" aria-label="Lối tắt điều hành nhanh">
+  <button type="button" class="studio-up-btn" id="btn-studio-upgrade" title="Mở bảng Nâng cấp tầng Trụ sở Studio (tối đa 5 tầng + Helipad)">⬆ Nâng Studio · T1/5</button>
+  <button type="button" class="ceo-roam-btn" id="btn-ceo-roam" title="Nhập vai CEO đi bộ, lái Siêu xe (F) hoặc bay Trực thăng (T) dạo quanh Vũng Tàu (Phím V)">🏎️ Nhập vai CEO</button>
+  <button type="button" class="ai-photo-btn" id="btn-ai-photo-quick" title="Chụp góc 3D hiện tại → AI Render Thật như ảnh chụp bằng Nano Banana 2.1 (Phím P)">
+    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+    <span>AI Render Thật</span>
+  </button>
+</div>
 
 <!-- Live Active Projects Tracker -->
 <section id="project-tracker" class="project-tracker" aria-label="Dự án đang triển khai"></section>
@@ -129,6 +137,9 @@
   </button>
   <button type="button" id="cycle-perf" aria-pressed="false" title="Chế độ đồ họa: Cân bằng / Siêu mượt (FPS cao) / Đẹp" aria-label="Chế độ đồ họa">
     <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h7l-1 8 10-12h-7l1-8z"/></svg>
+  </button>
+  <button type="button" id="btn-ai-photo" title="Chụp góc 3D → AI Render Thật (Nano Banana 2.1) (Phím P)" aria-label="Chụp và render ảnh thật bằng AI">
+    <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
   </button>
 </aside>
 
@@ -198,6 +209,9 @@
 
 <!-- Interactive Minigames, 3-Slider Product Studio & 4-Critic Review Modal -->
 <aside id="tycoon-modal" class="dilemma-modal" hidden aria-live="polite"></aside>
+
+<!-- In-Game Live 3D -> Photorealistic AI Renderer (Nano Banana 2.1) -->
+<div id="ai-photo-modal" class="ai-photo-backdrop" hidden></div>
 
 <!-- Quick Guide Modal -->
 <aside id="tips" class="tips" hidden>

@@ -457,12 +457,16 @@ test('Cross-Genre Fusion: Stock Exchange, Hostile Takeover, IPO, Tech Tree, SSR,
   assert.equal(buy.ok, true);
   assert.equal(s.tycoon.rivals.rival_apex.annexed, true, '52% APEX triggers hostile takeover');
   assert.ok(computeMetrics(s).subsidiaryIncome > 0);
-  assert.equal(sellStockAction(s, 'APEX', 10).ok, true);
+  // Sealed takeover exploit: selling 520 shares only sells the 10 surplus shares, locking 510 controlling shares (51%)!
+  assert.equal(sellStockAction(s, 'APEX', 520).ok, true);
+  assert.equal(s.tycoon.stocks.APEX.owned, 510, '510 controlling shares remain locked for annexed subsidiary');
+  assert.equal(sellStockAction(s, 'APEX', 1).ok, false, 'cannot drop below 51% controlling stake');
 
-  // 2. IPO [THIRD] raises capital
+  // 2. IPO [THIRD] raises capital & unlocks live THIRD stock ticker
   const ipo = launchIpoAction(s);
   assert.equal(ipo.ok, true);
   assert.equal(s.tycoon.ipoDone, true);
+  assert.ok(s.tycoon.stocks.THIRD && s.tycoon.stocks.THIRD.owned > 0, 'IPO unlocks live THIRD stock ticker');
 
   // 3. Tech Tree unlock chain
   assert.equal(unlockTechAction(s, 'tech_auto_drone').ok, false, 'requires prereq node');
